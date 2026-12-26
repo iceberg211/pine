@@ -1,0 +1,694 @@
+// © Julien_Eche (Optimized & Enhanced Edition)
+// Copyright (c) 2023-present, Julien Eche
+// Adaptive Trend Finder script may be freely distributed under the terms of the GPL-3.0 license.
+
+//@version=6
+indicator('Adaptive Trend Finder Pro', shorttitle = 'ATF Pro', overlay = true, max_bars_back = 1205, max_labels_count = 150)
+
+// ─── Helper Functions ────────────────────────────────────────────────────────
+
+confidence(float pearsonR) =>
+    switch
+        na(pearsonR)    => 'N/A'
+        pearsonR < 0.2  => 'Extremely Weak'
+        pearsonR < 0.3  => 'Very Weak'
+        pearsonR < 0.4  => 'Weak'
+        pearsonR < 0.5  => 'Mostly Weak'
+        pearsonR < 0.6  => 'Somewhat Weak'
+        pearsonR < 0.7  => 'Moderately Weak'
+        pearsonR < 0.8  => 'Moderate'
+        pearsonR < 0.9  => 'Moderately Strong'
+        pearsonR < 0.92 => 'Mostly Strong'
+        pearsonR < 0.94 => 'Strong'
+        pearsonR < 0.96 => 'Very Strong'
+        pearsonR < 0.98 => 'Exceptionally Strong'
+        => 'Ultra Strong'
+
+getTablePosition(string pos, bool isLongTerm) =>
+    switch pos
+        'Auto'          => isLongTerm ? position.bottom_center : position.bottom_right
+        'Bottom Right'  => position.bottom_right
+        'Bottom Center' => position.bottom_center
+        'Bottom Left'   => position.bottom_left
+        'Top Right'     => position.top_right
+        'Top Left'      => position.top_left
+        'Top Center'    => position.top_center
+        'Middle Right'  => position.middle_right
+        => position.middle_left
+
+getLineStyle(string styleStr) =>
+    switch styleStr
+        'Dotted' => line.style_dotted
+        'Dashed' => line.style_dashed
+        => line.style_solid
+
+getTextSize(string sizeStr) =>
+    switch sizeStr
+        'Large' => size.large
+        'Small' => size.small
+        => size.normal
+
+isValidTimeframe() =>
+    timeframe.isdaily or timeframe.isweekly
+
+getTfMultiplier() =>
+    float base = timeframe.isweekly ? 52.0 : (syminfo.type == 'crypto' ? 365.0 : 252.0)
+    base / timeframe.multiplier
+
+// Pure single-pass centered OLS regression on pre-fetched array (index 0 = current bar)
+// t = 0 is oldest bar, t = length - 1 is current bar; positive slope = uptrend
+calcRegression(array<float> vals, int length) =>
+    bool valid = false
+    float stdDev = na
+    float pearsonR = na
+    float slope = na
+    float intercept = na
+
+    if length >= 2 and array.size(vals) >= length
+        float baseVal = array.get(vals, length - 1)
+        if not na(baseVal)
+            float n = length
+            float meanX = (n - 1.0) * 0.5
+            float sXX = n * (n * n - 1.0) / 12.0
+            float sumU = 0.0
+            float sumUU = 0.0
+            float sumXU = 0.0
+            bool hasNa = false
+
+            for int t = 0 to length - 1
+                float val = array.get(vals, length - 1 - t)
+                if na(val)
+                    hasNa := true
+                    break
+                float u = val - baseVal
+                float x = t - meanX
+                sumU += u
+                sumUU += u * u
+                sumXU += x * u
+
+            if not hasNa and sXX > 0.0
+                float meanU = sumU / n
+                slope := sumXU / sXX
+                intercept := baseVal + meanU - slope * meanX
+                float sYY = math.max(0.0, sumUU - n * meanU * meanU)
+                float ssr = slope * sumXU
+                float sse = math.max(0.0, sYY - ssr)
+                stdDev := math.sqrt(sse / (n - 1.0))
+                pearsonR := sYY > 0.0 ? math.min(1.0, math.abs(sumXU) / math.sqrt(sXX * sYY)) : 0.0
+                valid := true
+
+    [valid, stdDev, pearsonR, slope, intercept]
+
+// Robust standard deviation using MAD (Median Absolute Deviation * 1.4826)
+// Resistant to extreme wicks / flash crashes that otherwise blow out channel width
+calcRobustStdDev(array<float> vals, int length, float slope, float intercept, float fallbackStd) =>
+    array<float> residuals = array.new_float(length)
+    for int t = 0 to length - 1
+        float val = array.get(vals, length - 1 - t)
+        float fit = intercept + slope * t
+        array.set(residuals, t, val - fit)
+    float medRes = array.median(residuals)
+    array<float> absDevs = array.new_float(length)
+    for int t = 0 to length - 1
+        array.set(absDevs, t, math.abs(array.get(residuals, t) - medRes))
+    float madStd = array.median(absDevs) * 1.4826
+    madStd > 0.0 ? madStd : fallbackStd
+
+// ─── Inputs ──────────────────────────────────────────────────────────────────
+
+string t0 = 'Enable for Logarithmic chart scale (turn on Log scale at bottom-right). Disable for Regular/Linear chart scale to keep channels strictly parallel without divergence or crossing.'
+string t1 = 'Choose Short-Term (20-200), Long-Term (300-1200), or Custom search range.'
+string t2 = 'Standard (OLS) matches the original indicator. Robust (MAD) resists extreme wicks/outliers so channels stay tight and clean.'
+string t3 = 'When Pearson\'s R is below this threshold, the channel is styled as a Range/Weak Trend (neutral dashed lines).'
+string t4 = 'Shows the fitted trend annualized return (CAGR) on Daily/Weekly charts.'
+
+sourceInput = input.source(close, title = 'Source')
+
+string group0 = 'CHANNEL SETTINGS'
+bool useLogScale = input.bool(true, 'Use Logarithmic Scale', group = group0, tooltip = t0)
+string periodModeChoice = input.string('Short-Term (20-200)', 'Period Mode', options = ['Short-Term (20-200)', 'Long-Term (300-1200)', 'Custom'], group = group0, tooltip = t1)
+int customMinPeriod = input.int(20, 'Custom Min Period', group = group0, minval = 10, maxval = 1150, step = 5)
+int customMaxPeriod = input.int(200, 'Custom Max Period', group = group0, minval = 20, maxval = 1200, step = 10)
+int customStep = input.int(10, 'Custom Step', group = group0, minval = 5, maxval = 200, step = 5)
+string devMode = input.string('Standard (OLS)', 'Deviation Mode', options = ['Standard (OLS)', 'Robust (MAD)'], group = group0, tooltip = t2)
+float devMultiplier = input.float(2.0, 'Outer Deviation (σ)', group = group0, minval = 0.2, step = 0.1)
+bool showInnerChannel = input.bool(true, 'Show Inner Channel (Zone Bands)', group = group0)
+float innerDevMultiplier = input.float(1.0, 'Inner Deviation (σ)', group = group0, minval = 0.1, step = 0.1)
+float minTrendR = input.float(0.5, 'Min Trend Strength (R)', group = group0, minval = 0.0, maxval = 0.99, step = 0.05, tooltip = t3)
+
+string groupStyle = 'VISUAL STYLE'
+string colorMode = input.string('Auto (Trend)', 'Color Theme', options = ['Auto (Trend)', 'Custom'], group = groupStyle)
+color bullColorInput = input.color(#089981, 'Bullish Color', group = groupStyle)
+color bearColorInput = input.color(#F23645, 'Bearish Color', group = groupStyle)
+color rangeColorInput = input.color(#787B86, 'Range / Neutral Color', group = groupStyle)
+color colorInput = input.color(color.gray, 'Custom Color', group = groupStyle, inline = 'ch_style')
+string lineStyle1 = input.string('Solid', '', group = groupStyle, inline = 'ch_style', options = ['Solid', 'Dotted', 'Dashed'])
+string extendStyle = input.string('Extend Right', '', group = groupStyle, inline = 'ch_style', options = ['Extend Right', 'Extend Both', 'Extend None', 'Extend Left'])
+int outerLineWidth = input.int(2, 'Outer Line Width', group = groupStyle, minval = 1, maxval = 4)
+int channelTransparency = input.int(20, 'Outer Line Transp:', group = groupStyle, minval = 0, maxval = 100, step = 5)
+int zoneFillTransparency = input.int(85, 'Outer Zone Fill Transp:', group = groupStyle, minval = 0, maxval = 100, step = 1)
+int coreFillTransparency = input.int(95, 'Inner Core Fill Transp:', group = groupStyle, minval = 0, maxval = 100, step = 1)
+color colorInputMidline = input.color(#787B86, 'Midline Style', group = groupStyle, inline = 'mid_style')
+string midLineStyle = input.string('Dashed', '', group = groupStyle, inline = 'mid_style', options = ['Dotted', 'Solid', 'Dashed'])
+int transpInput = input.int(45, 'Midline Transp:', group = groupStyle, minval = 0, maxval = 100, step = 5)
+int lineWidth = input.int(1, 'Midline Width:', group = groupStyle, minval = 1, maxval = 4)
+bool showPriceLabels = input.bool(true, 'Show Right-Edge Price Labels', group = groupStyle)
+
+string groupSig = 'SIGNALS & ALERTS'
+bool showRejections = input.bool(true, 'Show Band Rejections (高抛低吸)', group = groupSig)
+bool showBreakouts = input.bool(true, 'Show Breakouts & Reversals (破位反转)', group = groupSig)
+int breakoutConfirmBars = input.int(1, 'Breakout Confirm Bars (Close)', group = groupSig, minval = 1, maxval = 5)
+bool enableAlerts = input.bool(true, 'Enable Bar-Close Alerts', group = groupSig)
+
+string group2 = 'HUD TABLE SETTINGS'
+bool showAutoSelectedPeriod = input.bool(true, 'Show Auto-Selected Period', group = group2)
+bool showTrendStrength = input.bool(true, 'Show Trend Strength', group = group2)
+bool showPearsonInput = input.bool(true, 'Show Pearson\'s R', group = group2)
+bool showPositionRow = input.bool(true, 'Show Channel Position (Z-Score)', group = group2)
+bool showStatusRow = input.bool(true, 'Show Latest Signal Status', group = group2)
+bool showTrendAnnualizedReturn = input.bool(true, 'Show Trend Annualized Return', group = group2, tooltip = t4)
+string tablePositionInput = input.string('Auto', 'Table Position', options = ['Auto', 'Bottom Right', 'Bottom Left', 'Middle Right', 'Middle Left', 'Top Right', 'Top Left', 'Top Center', 'Bottom Center'], group = group2)
+string textSizeInput = input.string('Small', 'Text Size', options = ['Small', 'Normal', 'Large'], group = group2)
+
+// ─── Precomputation ──────────────────────────────────────────────────────────
+
+float srcSeries = useLogScale ? (sourceInput > 0.0 ? math.log(sourceInput) : na) : sourceInput
+max_bars_back(srcSeries, 1205)
+max_bars_back(open, 1205)
+max_bars_back(high, 1205)
+max_bars_back(low, 1205)
+max_bars_back(close, 1205)
+
+var bool isLongTermMode = periodModeChoice == 'Long-Term (300-1200)'
+var string extendMode = switch extendStyle
+    'Extend Right' => extend.right
+    'Extend Both'  => extend.both
+    'Extend None'  => extend.none
+    => extend.left
+
+var string baseOuterStyle = getLineStyle(lineStyle1)
+var string midStyle = getLineStyle(midLineStyle)
+var string tableTextSize = getTextSize(textSizeInput)
+
+var array<int> periods = array.new_int()
+if barstate.isfirst
+    if periodModeChoice == 'Long-Term (300-1200)'
+        periods := array.from(300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800, 850, 900, 950, 1000, 1050, 1100, 1150, 1200)
+    else if periodModeChoice == 'Short-Term (20-200)'
+        periods := array.from(20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200)
+    else
+        int pMin = math.max(10, math.min(customMinPeriod, customMaxPeriod))
+        int pMax = math.min(1200, math.max(customMinPeriod, customMaxPeriod))
+        int pStep = math.max(1, customStep)
+        int p = pMin
+        int count = 0
+        while p <= pMax and count < 60
+            array.push(periods, p)
+            p += pStep
+            count += 1
+        if array.size(periods) == 0
+            array.push(periods, 20)
+
+var int maxPeriod = array.max(periods)
+
+// Persistent Drawing Objects
+var line upperOuterLine = na
+var line upperInnerLine = na
+var line baseLine = na
+var line lowerInnerLine = na
+var line lowerOuterLine = na
+
+var linefill upperZoneFill = na
+var linefill upperCoreFill = na
+var linefill lowerCoreFill = na
+var linefill lowerZoneFill = na
+
+var label upperPriceLbl = na
+var label midPriceLbl = na
+var label lowerPriceLbl = na
+var array<label> signalLabels = array.new_label()
+var table infoTable = na
+
+// ─── Evaluation & Drawing (Last Bar Only) ────────────────────────────────────
+
+if barstate.islast
+    // Clear previous signal markers
+    if array.size(signalLabels) > 0
+        for lbl in signalLabels
+            label.delete(lbl)
+        array.clear(signalLabels)
+
+    int availBars = math.min(maxPeriod, bar_index + 1)
+    bool hasValidTrend = false
+    float highestPearsonR = -1.0
+    int detectedPeriod = na
+    float detectedSlope = na
+    float detectedIntrcpt = na
+    float detectedStdDev = na
+
+    array<float> windowVals = array.new_float(availBars)
+    if availBars >= 2
+        for int i = 0 to availBars - 1
+            array.set(windowVals, i, srcSeries[i])
+
+        for len in periods
+            [valid, stdDev, pearsonR, slope, intercept] = calcRegression(windowVals, len)
+            if valid and pearsonR > highestPearsonR
+                hasValidTrend := true
+                highestPearsonR := pearsonR
+                detectedPeriod := len
+                detectedSlope := slope
+                detectedIntrcpt := intercept
+                detectedStdDev := stdDev
+
+    // Optional Robust (MAD) standard deviation for outlier resistance
+    if hasValidTrend and devMode == 'Robust (MAD)'
+        detectedStdDev := calcRobustStdDev(windowVals, detectedPeriod, detectedSlope, detectedIntrcpt, detectedStdDev)
+
+    // Determine Trend Regime & Theme Palette
+    bool isStrongTrend = hasValidTrend and highestPearsonR >= minTrendR
+    bool isUptrend = hasValidTrend and detectedSlope > 0.0
+    bool isDowntrend = hasValidTrend and detectedSlope < 0.0
+
+    color themeColor = colorInput
+    if colorMode == 'Auto (Trend)'
+        themeColor := isStrongTrend ? (isUptrend ? bullColorInput : isDowntrend ? bearColorInput : rangeColorInput) : rangeColorInput
+
+    color outerLineCol = color.new(themeColor, channelTransparency)
+    color innerLineCol = color.new(themeColor, math.min(100, channelTransparency + 38))
+    color midLineCol = colorMode == 'Auto (Trend)' ? color.new(themeColor, transpInput) : color.new(colorInputMidline, transpInput)
+    color zoneFillCol = color.new(themeColor, zoneFillTransparency)
+    color coreFillCol = color.new(themeColor, coreFillTransparency)
+    string activeOuterStyle = isStrongTrend ? baseOuterStyle : line.style_dashed
+
+    float startPrice = na
+    float endPrice = na
+    float upperEndPrice = na
+    float lowerEndPrice = na
+    float currentZ = na
+    float currentPct = na
+    string latestStatus = 'Inside Channel'
+    color latestStatusCol = #B2B5BE
+
+    if hasValidTrend
+        int startAtBar = bar_index - detectedPeriod + 1
+        float startFit = detectedIntrcpt
+        float endFit = detectedIntrcpt + detectedSlope * (detectedPeriod - 1)
+        float effInnerMult = math.min(innerDevMultiplier, devMultiplier * 0.95)
+        bool drawInner = showInnerChannel and effInnerMult > 0.0 and effInnerMult < devMultiplier
+
+        float upperOuterStart = na
+        float upperOuterEnd = na
+        float upperInnerStart = na
+        float upperInnerEnd = na
+        float lowerInnerStart = na
+        float lowerInnerEnd = na
+        float lowerOuterStart = na
+        float lowerOuterEnd = na
+        float outerFactor = na
+
+        if useLogScale
+            startPrice := math.exp(startFit)
+            endPrice := math.exp(endFit)
+            outerFactor := math.exp(devMultiplier * detectedStdDev)
+            float innerFactor = math.exp(effInnerMult * detectedStdDev)
+            upperOuterStart := startPrice * outerFactor
+            upperOuterEnd := endPrice * outerFactor
+            upperInnerStart := startPrice * innerFactor
+            upperInnerEnd := endPrice * innerFactor
+            lowerInnerStart := startPrice / innerFactor
+            lowerInnerEnd := endPrice / innerFactor
+            lowerOuterStart := startPrice / outerFactor
+            lowerOuterEnd := endPrice / outerFactor
+        else
+            startPrice := startFit
+            endPrice := endFit
+            outerFactor := devMultiplier * detectedStdDev
+            float innerOffset = effInnerMult * detectedStdDev
+            upperOuterStart := startPrice + outerFactor
+            upperOuterEnd := endPrice + outerFactor
+            upperInnerStart := startPrice + innerOffset
+            upperInnerEnd := endPrice + innerOffset
+            lowerInnerStart := startPrice - innerOffset
+            lowerInnerEnd := endPrice - innerOffset
+            lowerOuterStart := startPrice - outerFactor
+            lowerOuterEnd := endPrice - outerFactor
+
+        upperEndPrice := upperOuterEnd
+        lowerEndPrice := lowerOuterEnd
+
+        // Current Z-Score & Channel Percentile Position
+        float curSrcVal = array.get(windowVals, 0)
+        if not na(curSrcVal) and detectedStdDev > 0.0
+            currentZ := (curSrcVal - endFit) / detectedStdDev
+            currentPct := (currentZ + devMultiplier) / (2.0 * devMultiplier) * 100.0
+
+        // Draw / Update Midline & Outer Lines
+        if na(baseLine)
+            baseLine := line.new(startAtBar, startPrice, bar_index, endPrice, width = lineWidth, extend = extendMode, color = midLineCol, style = midStyle)
+        else
+            line.set_xy1(baseLine, startAtBar, startPrice)
+            line.set_xy2(baseLine, bar_index, endPrice)
+            line.set_color(baseLine, midLineCol)
+
+        if na(upperOuterLine)
+            upperOuterLine := line.new(startAtBar, upperOuterStart, bar_index, upperOuterEnd, width = outerLineWidth, extend = extendMode, color = outerLineCol, style = activeOuterStyle)
+        else
+            line.set_xy1(upperOuterLine, startAtBar, upperOuterStart)
+            line.set_xy2(upperOuterLine, bar_index, upperOuterEnd)
+            line.set_color(upperOuterLine, outerLineCol)
+            line.set_style(upperOuterLine, activeOuterStyle)
+
+        if na(lowerOuterLine)
+            lowerOuterLine := line.new(startAtBar, lowerOuterStart, bar_index, lowerOuterEnd, width = outerLineWidth, extend = extendMode, color = outerLineCol, style = activeOuterStyle)
+        else
+            line.set_xy1(lowerOuterLine, startAtBar, lowerOuterStart)
+            line.set_xy2(lowerOuterLine, bar_index, lowerOuterEnd)
+            line.set_color(lowerOuterLine, outerLineCol)
+            line.set_style(lowerOuterLine, activeOuterStyle)
+
+        // Draw / Update Inner Channel & Layered Fills
+        if drawInner
+            if na(upperInnerLine)
+                upperInnerLine := line.new(startAtBar, upperInnerStart, bar_index, upperInnerEnd, width = 1, extend = extendMode, color = innerLineCol, style = line.style_dotted)
+            else
+                line.set_xy1(upperInnerLine, startAtBar, upperInnerStart)
+                line.set_xy2(upperInnerLine, bar_index, upperInnerEnd)
+                line.set_color(upperInnerLine, innerLineCol)
+
+            if na(lowerInnerLine)
+                lowerInnerLine := line.new(startAtBar, lowerInnerStart, bar_index, lowerInnerEnd, width = 1, extend = extendMode, color = innerLineCol, style = line.style_dotted)
+            else
+                line.set_xy1(lowerInnerLine, startAtBar, lowerInnerStart)
+                line.set_xy2(lowerInnerLine, bar_index, lowerInnerEnd)
+                line.set_color(lowerInnerLine, innerLineCol)
+
+            if na(upperZoneFill)
+                upperZoneFill := linefill.new(upperOuterLine, upperInnerLine, color = zoneFillCol)
+            else
+                linefill.set_color(upperZoneFill, zoneFillCol)
+
+            if na(upperCoreFill)
+                upperCoreFill := linefill.new(upperInnerLine, baseLine, color = coreFillCol)
+            else
+                linefill.set_color(upperCoreFill, coreFillCol)
+
+            if na(lowerCoreFill)
+                lowerCoreFill := linefill.new(baseLine, lowerInnerLine, color = coreFillCol)
+            else
+                linefill.set_color(lowerCoreFill, coreFillCol)
+
+            if na(lowerZoneFill)
+                lowerZoneFill := linefill.new(lowerInnerLine, lowerOuterLine, color = zoneFillCol)
+            else
+                linefill.set_color(lowerZoneFill, zoneFillCol)
+        else
+            if not na(upperZoneFill)
+                linefill.delete(upperZoneFill)
+                upperZoneFill := na
+            if not na(lowerZoneFill)
+                linefill.delete(lowerZoneFill)
+                lowerZoneFill := na
+            if not na(upperInnerLine)
+                line.delete(upperInnerLine)
+                upperInnerLine := na
+            if not na(lowerInnerLine)
+                line.delete(lowerInnerLine)
+                lowerInnerLine := na
+
+            if na(upperCoreFill)
+                upperCoreFill := linefill.new(upperOuterLine, baseLine, color = coreFillCol)
+            else
+                linefill.set_color(upperCoreFill, coreFillCol)
+            if na(lowerCoreFill)
+                lowerCoreFill := linefill.new(baseLine, lowerOuterLine, color = coreFillCol)
+            else
+                linefill.set_color(lowerCoreFill, coreFillCol)
+
+        // Right-Edge Price Labels
+        if showPriceLabels
+            int lblX = bar_index + 2
+            float upPct = close > 0.0 ? (upperOuterEnd - close) / close * 100.0 : na
+            float midPct = close > 0.0 ? (endPrice - close) / close * 100.0 : na
+            float loPct = close > 0.0 ? (lowerOuterEnd - close) / close * 100.0 : na
+
+            string upTxt = 'Upper  ' + str.tostring(upperOuterEnd, format.mintick) + (not na(upPct) ? ' (' + (upPct >= 0.0 ? '+' : '') + str.tostring(upPct, '#.#') + '%)' : '')
+            string midTxt = 'Mid    ' + str.tostring(endPrice, format.mintick) + (not na(midPct) ? ' (' + (midPct >= 0.0 ? '+' : '') + str.tostring(midPct, '#.#') + '%)' : '')
+            string loTxt = 'Lower  ' + str.tostring(lowerOuterEnd, format.mintick) + (not na(loPct) ? ' (' + (loPct >= 0.0 ? '+' : '') + str.tostring(loPct, '#.#') + '%)' : '')
+
+            color tagBg = color.new(#1E222D, 15)
+            color upTagCol = color.new(themeColor, 10)
+
+            if na(upperPriceLbl)
+                upperPriceLbl := label.new(lblX, upperOuterEnd, upTxt, style = label.style_label_left, color = tagBg, textcolor = upTagCol, size = size.small)
+            else
+                label.set_xy(upperPriceLbl, lblX, upperOuterEnd)
+                label.set_text(upperPriceLbl, upTxt)
+                label.set_textcolor(upperPriceLbl, upTagCol)
+
+            if na(midPriceLbl)
+                midPriceLbl := label.new(lblX, endPrice, midTxt, style = label.style_label_left, color = tagBg, textcolor = #B2B5BE, size = size.small)
+            else
+                label.set_xy(midPriceLbl, lblX, endPrice)
+                label.set_text(midPriceLbl, midTxt)
+
+            if na(lowerPriceLbl)
+                lowerPriceLbl := label.new(lblX, lowerOuterEnd, loTxt, style = label.style_label_left, color = tagBg, textcolor = upTagCol, size = size.small)
+            else
+                label.set_xy(lowerPriceLbl, lblX, lowerOuterEnd)
+                label.set_text(lowerPriceLbl, loTxt)
+                label.set_textcolor(lowerPriceLbl, upTagCol)
+        else
+            if not na(upperPriceLbl)
+                label.delete(upperPriceLbl)
+                upperPriceLbl := na
+            if not na(midPriceLbl)
+                label.delete(midPriceLbl)
+                midPriceLbl := na
+            if not na(lowerPriceLbl)
+                label.delete(lowerPriceLbl)
+                lowerPriceLbl := na
+
+        // ─── Channel Signals: Band Rejections (高抛低吸) & Breakouts/Reversals (破位反转) ───
+        if showRejections or showBreakouts or showStatusRow or enableAlerts
+            int rejCooldown = math.max(3, int(math.round(detectedPeriod / 20.0)))
+            int lastBullRejT = -9999
+            int lastBearRejT = -9999
+            int aboveCount = 0
+            int belowCount = 0
+            bool armedUpBreak = false
+            bool armedDnBreak = false
+            string lastBarAlertMsg = na
+
+            for int t = 0 to detectedPeriod - 1
+                int off = detectedPeriod - 1 - t
+                int bx = bar_index - off
+                float fitT = detectedIntrcpt + detectedSlope * t
+                float midT = useLogScale ? math.exp(fitT) : fitT
+                float upT = useLogScale ? midT * outerFactor : midT + outerFactor
+                float loT = useLogScale ? midT / outerFactor : midT - outerFactor
+
+                float o = open[off]
+                float h = high[off]
+                float l = low[off]
+                float c = close[off]
+                float midCandle = (h + l) * 0.5
+
+                // Track consecutive closes outside channel for confirmed breakout/reversal
+                bool isBullBreakEvent = false
+                bool isBearBreakEvent = false
+
+                if c > upT
+                    aboveCount += 1
+                    belowCount := 0
+                    if armedUpBreak and aboveCount == breakoutConfirmBars
+                        isBullBreakEvent := true
+                        armedUpBreak := false
+                else if c < loT
+                    belowCount += 1
+                    aboveCount := 0
+                    if armedDnBreak and belowCount == breakoutConfirmBars
+                        isBearBreakEvent := true
+                        armedDnBreak := false
+                else
+                    aboveCount := 0
+                    belowCount := 0
+                    armedUpBreak := true
+                    armedDnBreak := true
+
+                // Rejection checks (wick touches outer band, close reclaims inside)
+                bool isBullRej = l <= loT and c > loT and (c >= midCandle or c > o) and (t - lastBullRejT >= rejCooldown)
+                bool isBearRej = h >= upT and c < upT and (c <= midCandle or c < o) and (t - lastBearRejT >= rejCooldown)
+
+                if isBullBreakEvent
+                    bool isReversal = isDowntrend
+                    string bTxt = isReversal ? 'Rev ▲' : 'BO ▲'
+                    string bTip = (isReversal ? 'Bullish Reversal Breakout (下降通道向上破位反转)' : 'Bullish Channel Breakout (向上有效突破)') + '\nClose: ' + str.tostring(c, format.mintick) + '\nUpper: ' + str.tostring(upT, format.mintick)
+                    if showBreakouts
+                        color bCol = isReversal ? #00BCD4 : bullColorInput
+                        array.push(signalLabels, label.new(bx, l, bTxt, style = label.style_label_up, color = color.new(bCol, 15), textcolor = color.white, size = size.tiny, tooltip = bTip))
+                    if off <= 3
+                        latestStatus := isReversal ? '▲ Bullish Reversal BO' : '▲ Bullish Breakout'
+                        latestStatusCol := isReversal ? #00BCD4 : bullColorInput
+                    if off == 0
+                        lastBarAlertMsg := syminfo.ticker + ' (' + timeframe.period + ') ' + (isReversal ? 'Bullish Reversal Breakout' : 'Bullish Channel Breakout') + ' | Close: ' + str.tostring(c, format.mintick) + ' > Upper: ' + str.tostring(upT, format.mintick)
+                else if isBearBreakEvent
+                    bool isReversal = isUptrend
+                    string bTxt = isReversal ? 'Rev ▼' : 'BD ▼'
+                    string bTip = (isReversal ? 'Bearish Reversal Breakdown (上升通道向下破位反转)' : 'Bearish Channel Breakdown (向下有效跌破)') + '\nClose: ' + str.tostring(c, format.mintick) + '\nLower: ' + str.tostring(loT, format.mintick)
+                    if showBreakouts
+                        color bCol = isReversal ? #FF9800 : bearColorInput
+                        array.push(signalLabels, label.new(bx, h, bTxt, style = label.style_label_down, color = color.new(bCol, 15), textcolor = color.white, size = size.tiny, tooltip = bTip))
+                    if off <= 3
+                        latestStatus := isReversal ? '▼ Bearish Reversal BD' : '▼ Bearish Breakdown'
+                        latestStatusCol := isReversal ? #FF9800 : bearColorInput
+                    if off == 0
+                        lastBarAlertMsg := syminfo.ticker + ' (' + timeframe.period + ') ' + (isReversal ? 'Bearish Reversal Breakdown' : 'Bearish Channel Breakdown') + ' | Close: ' + str.tostring(c, format.mintick) + ' < Lower: ' + str.tostring(loT, format.mintick)
+                else if isBullRej
+                    lastBullRejT := t
+                    string rTip = 'Lower Band Rejection (下轨支撑拒绝 · 潜在低吸)\nLow: ' + str.tostring(l, format.mintick) + '\nClose: ' + str.tostring(c, format.mintick) + '\nLower: ' + str.tostring(loT, format.mintick)
+                    if showRejections
+                        array.push(signalLabels, label.new(bx, l, '', style = label.style_triangleup, color = color.new(bullColorInput, 10), size = size.tiny, tooltip = rTip))
+                    if off <= 3
+                        latestStatus := '▲ Lower Band Rejection'
+                        latestStatusCol := bullColorInput
+                    if off == 0
+                        lastBarAlertMsg := syminfo.ticker + ' (' + timeframe.period + ') Lower Band Rejection (低吸支撑) | Close: ' + str.tostring(c, format.mintick) + ' | Lower: ' + str.tostring(loT, format.mintick)
+                else if isBearRej
+                    lastBearRejT := t
+                    string rTip = 'Upper Band Rejection (上轨压力受阻 · 潜在高抛)\nHigh: ' + str.tostring(h, format.mintick) + '\nClose: ' + str.tostring(c, format.mintick) + '\nUpper: ' + str.tostring(upT, format.mintick)
+                    if showRejections
+                        array.push(signalLabels, label.new(bx, h, '', style = label.style_triangledown, color = color.new(bearColorInput, 10), size = size.tiny, tooltip = rTip))
+                    if off <= 3
+                        latestStatus := '▼ Upper Band Rejection'
+                        latestStatusCol := bearColorInput
+                    if off == 0
+                        lastBarAlertMsg := syminfo.ticker + ' (' + timeframe.period + ') Upper Band Rejection (高抛压力) | Close: ' + str.tostring(c, format.mintick) + ' | Upper: ' + str.tostring(upT, format.mintick)
+
+            // Fallback live position status if no fresh event in last 3 bars
+            if latestStatus == 'Inside Channel' and not na(currentZ)
+                if currentZ > devMultiplier
+                    latestStatus := 'Above Upper Band'
+                    latestStatusCol := #FF9800
+                else if currentZ < -devMultiplier
+                    latestStatus := 'Below Lower Band'
+                    latestStatusCol := #00BCD4
+                else if showInnerChannel and currentZ >= innerDevMultiplier
+                    latestStatus := 'Upper Supply Zone'
+                    latestStatusCol := bearColorInput
+                else if showInnerChannel and currentZ <= -innerDevMultiplier
+                    latestStatus := 'Lower Demand Zone'
+                    latestStatusCol := bullColorInput
+
+            if enableAlerts and barstate.isconfirmed and not na(lastBarAlertMsg)
+                alert(lastBarAlertMsg, alert.freq_once_per_bar_close)
+    else
+        // Clean up stale drawings if bars are insufficient
+        if not na(upperZoneFill)
+            linefill.delete(upperZoneFill)
+            upperZoneFill := na
+        if not na(upperCoreFill)
+            linefill.delete(upperCoreFill)
+            upperCoreFill := na
+        if not na(lowerCoreFill)
+            linefill.delete(lowerCoreFill)
+            lowerCoreFill := na
+        if not na(lowerZoneFill)
+            linefill.delete(lowerZoneFill)
+            lowerZoneFill := na
+        if not na(upperOuterLine)
+            line.delete(upperOuterLine)
+            upperOuterLine := na
+        if not na(upperInnerLine)
+            line.delete(upperInnerLine)
+            upperInnerLine := na
+        if not na(baseLine)
+            line.delete(baseLine)
+            baseLine := na
+        if not na(lowerInnerLine)
+            line.delete(lowerInnerLine)
+            lowerInnerLine := na
+        if not na(lowerOuterLine)
+            line.delete(lowerOuterLine)
+            lowerOuterLine := na
+        if not na(upperPriceLbl)
+            label.delete(upperPriceLbl)
+            upperPriceLbl := na
+        if not na(midPriceLbl)
+            label.delete(midPriceLbl)
+            midPriceLbl := na
+        if not na(lowerPriceLbl)
+            label.delete(lowerPriceLbl)
+            lowerPriceLbl := na
+
+    // ─── HUD Info Table ──────────────────────────────────────────────────────
+    bool showCagrRow = showTrendAnnualizedReturn and isValidTimeframe()
+    bool showAnyRow = showAutoSelectedPeriod or showTrendStrength or showPearsonInput or showPositionRow or showStatusRow or showCagrRow
+
+    if showAnyRow
+        if na(infoTable)
+            infoTable := table.new(getTablePosition(tablePositionInput, isLongTermMode), 2, 6, bgcolor = color.new(#131722, 12), frame_color = color.new(#363A45, 20), frame_width = 1, border_color = color.new(#2A2E39, 40), border_width = 1)
+        table.clear(infoTable, 0, 0, 1, 5)
+
+        color headerBg = color.new(#1E222D, 8)
+        color labelCol = #9598A1
+        color valueCol = #D1D4DC
+
+        string regimeText = not hasValidTrend ? 'NO DATA' : (not isStrongTrend ? '◆ RANGE' : (isUptrend ? '▲ UPTREND' : '▼ DOWNTREND'))
+        color regimeCol = not hasValidTrend ? labelCol : themeColor
+
+        int row = 0
+        table.cell(infoTable, 0, row, 'Adaptive Trend', text_color = #FFFFFF, text_size = tableTextSize, text_halign = text.align_left, bgcolor = headerBg)
+        table.cell(infoTable, 1, row, regimeText, text_color = regimeCol, text_size = tableTextSize, text_halign = text.align_right, bgcolor = headerBg)
+        row += 1
+
+        if showAutoSelectedPeriod
+            string modeTag = periodModeChoice == 'Long-Term (300-1200)' ? 'LT' : periodModeChoice == 'Custom' ? 'Custom' : 'ST'
+            string pVal = hasValidTrend ? str.tostring(detectedPeriod) + ' bars (' + modeTag + ')' : 'N/A'
+            table.cell(infoTable, 0, row, 'Period', text_color = labelCol, text_size = tableTextSize, text_halign = text.align_left)
+            table.cell(infoTable, 1, row, pVal, text_color = valueCol, text_size = tableTextSize, text_halign = text.align_right)
+            row += 1
+
+        if showTrendStrength or showPearsonInput
+            float signedR = hasValidTrend ? (detectedSlope < 0.0 ? -highestPearsonR : highestPearsonR) : na
+            string sTitle = showTrendStrength and showPearsonInput ? 'Strength / R' : (showTrendStrength ? 'Strength' : 'Pearson\'s R')
+            string sVal = 'N/A'
+            if hasValidTrend
+                if showTrendStrength and showPearsonInput
+                    sVal := confidence(highestPearsonR) + ' (' + str.tostring(signedR, '#.###') + ')'
+                else if showTrendStrength
+                    sVal := confidence(highestPearsonR)
+                else
+                    sVal := str.tostring(signedR, '#.###')
+            table.cell(infoTable, 0, row, sTitle, text_color = labelCol, text_size = tableTextSize, text_halign = text.align_left)
+            table.cell(infoTable, 1, row, sVal, text_color = regimeCol, text_size = tableTextSize, text_halign = text.align_right)
+            row += 1
+
+        if showPositionRow
+            string posVal = not na(currentZ) ? (currentZ >= 0.0 ? '+' : '') + str.tostring(currentZ, '#.##') + 'σ (' + str.tostring(currentPct, '#') + '%)' : 'N/A'
+            color posCol = valueCol
+            if not na(currentZ)
+                posCol := currentZ >= innerDevMultiplier ? bearColorInput : currentZ <= -innerDevMultiplier ? bullColorInput : valueCol
+            table.cell(infoTable, 0, row, 'Position', text_color = labelCol, text_size = tableTextSize, text_halign = text.align_left)
+            table.cell(infoTable, 1, row, posVal, text_color = posCol, text_size = tableTextSize, text_halign = text.align_right)
+            row += 1
+
+        if showStatusRow
+            table.cell(infoTable, 0, row, 'Status', text_color = labelCol, text_size = tableTextSize, text_halign = text.align_left)
+            table.cell(infoTable, 1, row, hasValidTrend ? latestStatus : 'N/A', text_color = hasValidTrend ? latestStatusCol : labelCol, text_size = tableTextSize, text_halign = text.align_right)
+            row += 1
+
+        if showCagrRow
+            float cagr = na
+            if hasValidTrend and detectedPeriod > 1
+                float multiplier = getTfMultiplier()
+                if useLogScale
+                    float exponent = detectedSlope * multiplier
+                    if math.abs(exponent) < 50.0
+                        cagr := math.exp(exponent) - 1.0
+                else if startPrice > 0.0 and endPrice > 0.0
+                    cagr := math.pow(endPrice / startPrice, multiplier / (detectedPeriod - 1)) - 1.0
+            string cagrVal = not na(cagr) ? (cagr >= 0.0 ? '+' : '') + str.tostring(cagr * 100.0, '#.#') + '%' : 'N/A'
+            color cagrCol = not na(cagr) ? (cagr >= 0.0 ? bullColorInput : bearColorInput) : labelCol
+            table.cell(infoTable, 0, row, 'Trend CAGR', text_color = labelCol, text_size = tableTextSize, text_halign = text.align_left)
+            table.cell(infoTable, 1, row, cagrVal, text_color = cagrCol, text_size = tableTextSize, text_halign = text.align_right)

@@ -7,6 +7,9 @@
 ```text
 pine/
 ├── pine/
+│   ├── adaptive-trend-finder/                 # 自适应回归趋势通道
+│   │   ├── adaptive_trend_finder_pro.pine     # Adaptive Trend Finder Pro（主图指标，v6）
+│   │   └── README.md                          # 使用说明与参数文档
 │   ├── price-action/                          # 价格行为分析
 │   │   ├── price_action.pine                  # Price Action Core v2.2（主图指标，v6）
 │   │   └── README.md                          # 详细说明与验收清单
@@ -20,7 +23,6 @@ pine/
 │   │   ├── qqemod.pine                        # 原始 QQE MOD（副图指标，v4）
 │   │   ├── QQE副图指标.pine                    # QQE MOD 双线副图（副图指标，v5）
 │   │   ├── 集成指标.pine                       # 超级趋势 + QQE 集成（主图指标，v5）
-│   │   ├── supertrend_qqe_av2_strategy.pine   # 三合一趋势策略（主图策略，v5）
 │   │   └── 使用说明.md                         # 集成指标与副图使用说明
 │   ├── 市场宽度v5.pine                         # 市场宽度指标（副图指标，v5）
 │   └── 神经网络.pine                           # 多指标融合策略（主图策略，v4）
@@ -28,7 +30,6 @@ pine/
 │   ├── 1.定投策略.md                           # 长期投资策略对比（LS / DCA / BTD）
 │   ├── 3.市场宽度.md                           # 市场宽度概念简记
 │   └── 杠杆轮换策略.md                         # LRS 杠杆轮换策略笔记
-├── 项目状态.md                                 # 指标清单与维护记录
 └── README.md
 ```
 
@@ -36,13 +37,13 @@ pine/
 
 | 模块 | 文件 | 名称 | 类型 | Pine 版本 | 简介 |
 |---|---|---|---|---|---|
+| 趋势通道 | [`pine/adaptive-trend-finder/adaptive_trend_finder_pro.pine`](pine/adaptive-trend-finder/adaptive_trend_finder_pro.pine) | Adaptive Trend Finder Pro | 主图指标 | v6 | 自适应周期 OLS/MAD 回归通道，含高低吸拒绝、破位反转信号、HUD 面板与收盘警报（原作者 Julien Eche） |
 | 价格行为 | [`pine/price-action/price_action.pine`](pine/price-action/price_action.pine) | PA Core v2.2 | 主图指标 | v6 | 多周期背景、双层结构与 Brooks 线索，支持极简 / 结构 / 学习三种模式 |
 | 市场宽度 | [`pine/市场宽度v5.pine`](pine/市场宽度v5.pine) | 市场宽度 | 副图指标 | v5 | 统计成分股位于 5/20/50/100/150/200 日均线上方的比例，支持随主图自动切换 |
 | 支撑阻力 | [`pine/Support/Dynamic Volume.pine`](pine/Support/Dynamic%20Volume.pine) | Dynamic Volume Clusters | 主图指标 | v6 | 自适应上下区域成交量集群与重测信号（原作者 Zeiierman） |
 | 支撑阻力 | [`pine/Support/Resistance Levels.pine`](pine/Support/Resistance%20Levels.pine) | Support/Resistance Levels | 主图指标 | v6 | 基于历史枢轴聚集度自动识别关键支撑阻力位与区域 |
 | 超级趋势 | [`pine/超级趋势/集成指标.pine`](pine/超级趋势/集成指标.pine) | 超级趋势 + QQE 集成指标 | 主图指标 | v5 | 融合 Trend Indicator A 与双 QQE MOD 信号，含状态表格与警报 |
 | 超级趋势 | [`pine/超级趋势/QQE副图指标.pine`](pine/超级趋势/QQE副图指标.pine) | QQE MOD 副图指标 | 副图指标 | v5 | 独立双 QQE + 布林带副图面板，含警报 |
-| 超级趋势 | [`pine/超级趋势/supertrend_qqe_av2_strategy.pine`](pine/超级趋势/supertrend_qqe_av2_strategy.pine) | 三合一趋势策略 | 主图策略 | v5 | SuperTrend + QQE MOD + A-V2 综合回测策略 |
 | 超级趋势 | [`pine/超级趋势/A-V2.0.pine`](pine/超级趋势/A-V2.0.pine) | Trend Indicator A (v2.3) | 主图指标 | v5 | 支持 EMA/ALMA/HMA/ZLEMA 等 8 种均线的趋势指标（原作者 DZIV） |
 | 超级趋势 | [`pine/超级趋势/qqemod.pine`](pine/超级趋势/qqemod.pine) | QQE MOD | 副图指标 | v4 | 原始 QQE MOD 指标（原作者 Glaz） |
 | 策略脚本 | [`pine/神经网络.pine`](pine/神经网络.pine) | NEURAL NETWORK | 主图策略 | v4 | 多 EMA 与多指标融合策略脚本 |
@@ -58,6 +59,7 @@ pine/
 ## 配套说明与笔记
 
 ### 指标文档
+- [Adaptive Trend Finder Pro 使用说明](pine/adaptive-trend-finder/README.md)
 - [Price Action Core v2.2 指标说明](pine/price-action/README.md)
 - [Dynamic Volume Clusters 技术文档](pine/Support/Dynamic%20Volume%20README.md)
 - [Support/Resistance Levels 使用说明](pine/Support/Resistance%20Levels.md)
@@ -79,4 +81,4 @@ pine/
 
 ## 许可证
 
-仓库中部分改编或收录脚本沿用原作者的 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 许可证；使用和分发时请保留原作者署名并遵守相应协议。
+仓库中部分改编或收录脚本沿用原作者协议（如 CC BY-NC-SA 4.0、GPL-3.0 等）；使用和分发时请保留原作者署名并遵守各脚本对应的许可证要求。
