@@ -1,0 +1,1578 @@
+//@version=6
+indicator("价格行为 Core v2.2｜多周期背景、双层结构与Brooks线索", shorttitle = "PA Core v2.2", overlay = true, max_bars_back = 1000, max_labels_count = 350, max_lines_count = 200, max_boxes_count = 150)
+
+// ============================================================================
+// 一、显示模式与参数输入
+// ============================================================================
+string g0 = "0 · 显示模式与面板"
+string displayMode = input.string("结构模式", "显示模式", options = ["极简模式", "结构模式", "学习模式"], group = g0, tooltip = "切换显示层不影响后台结构、市场背景、事件追踪、统计或提醒计算。")
+bool showCard = input.bool(true, "显示结构信息卡", group = g0)
+string cardPosStr = input.string("右上", "信息卡位置", options = ["右上", "右下", "左上", "左下"], group = g0)
+string cardSizeStr = input.string("小", "信息卡字号", options = ["极小", "小", "正常"], group = g0)
+bool showStatsCard = input.bool(true, "学习模式显示事件表现对照", group = g0)
+bool useEmoji = input.bool(false, "信息卡使用颜色圆点", group = g0)
+
+string g1 = "1 · 双层市场结构"
+int intSpan = input.int(5, "内部/主结构左右确认根数", 2, 50, group = g1)
+bool showPivots = input.bool(true, "显示摆动高低点与 EQH/EQL", group = g1)
+bool anchorSwingAtPivot = input.bool(true, "摆动标签贴合极值柱（确认后绘制）", group = g1)
+bool showConfirmDot = input.bool(false, "摆动确认柱画微点提示（学习用）", group = g1)
+int maxSwings = input.int(8, "主结构最多保留摆动标签", 0, 40, group = g1)
+int maxStructLines = input.int(4, "主结构最多保留突破线", 1, 20, group = g1)
+float eqTol = input.float(0.10, "等高等低容差（ATR 倍数）", minval = 0.0, step = 0.05, group = g1)
+bool showSweeps = input.bool(true, "显示流动性扫荡（刺穿收回）", group = g1)
+int maxSweeps = input.int(4, "最多保留扫荡标记", 0, 20, group = g1)
+bool showMajor = input.bool(true, "叠加波段大结构突破", group = g1)
+int majSpan = input.int(20, "波段大结构左右确认根数", 5, 100, group = g1)
+int watchBars = input.int(6, "突破早期跟进观察窗口（根）", 2, 30, group = g1)
+bool showTests = input.bool(true, "标注轻量跟进 / 回测 / 失败", group = g1)
+bool fadeOldMarks = input.bool(true, "按时间渐隐旧结构标记（突出近期）", group = g1)
+int fadeBars = input.int(60, "历史标记淡化基准根数", 15, 300, group = g1)
+
+string g2 = "2 · 价格区域（FVG / 开盘缺口 / OB）"
+bool showFvg = input.bool(true, "显示三根 K 线失衡区（FVG）", group = g2)
+float fvgMinAtr = input.float(0.20, "FVG 最小宽度（ATR 倍数）", minval = 0.0, step = 0.05, group = g2)
+int maxFvg = input.int(4, "最多保留 FVG 数量", 1, 20, group = g2)
+bool showOpenGap = input.bool(true, "显示开盘跳空（Opening Gap）", group = g2)
+float openGapMinAtr = input.float(0.25, "开盘跳空最小宽度（ATR 倍数）", minval = 0.0, step = 0.05, group = g2)
+int maxOpenGap = input.int(3, "最多保留开盘跳空数量", 1, 12, group = g2)
+bool showOb = input.bool(true, "显示突破前反向 K 线（OB 候选）", group = g2)
+int obLookback = input.int(10, "OB 反向 K 线回看根数", 1, 50, group = g2)
+int maxOb = input.int(3, "最多保留 OB 数量", 1, 12, group = g2)
+string zoneMitMode = input.string("收盘穿透", "区域失效口径", options = ["收盘穿透", "影线触穿", "中线50%"], group = g2)
+bool obHideOverlap = input.bool(true, "OB 过滤重叠区域", group = g2)
+bool obKeepBreakers = input.bool(false, "OB 失效后转为 Breaker（试验）", group = g2)
+bool showZoneMid = input.bool(true, "显示区域 50% 中线", group = g2)
+bool filterFarZones = input.bool(true, "仅绘制距现价较近的区域（不影响查询）", group = g2)
+float maxZoneDistAtr = input.float(6.0, "区域最大显示距离（ATR 倍数）", minval = 1.0, step = 0.5, group = g2)
+int extBars = input.int(15, "区域向右延伸根数", 2, 100, group = g2)
+
+string g3 = "3 · 均线、回归通道与枢轴趋势线"
+bool showEma = input.bool(true, "显示 EMA20", group = g3)
+string regMode = input.string("按周期", "回归窗口模式", options = ["按周期", "自定义", "比较 30 和 60"], group = g3, tooltip = "按周期：60 分钟及以下用 30 根，更高周期用 60 根。比较模式选择 |r| 较大的窗口。")
+int customLen = input.int(60, "自定义回归根数", 10, 300, group = g3)
+float chanWidth = input.float(2.0, "回归通道宽度（残差标准差倍数）", minval = 0.5, step = 0.1, group = g3)
+bool showChannel = input.bool(true, "显示最近拟合的回归通道", group = g3)
+bool showChanExits = input.bool(true, "标注逆原斜率出轨", group = g3)
+int chanExitCooldown = input.int(4, "同向出轨最小间隔（根）", 1, 20, group = g3)
+bool showPivotTl = input.bool(true, "显示摆动点枢轴趋势线", group = g3)
+bool showTlBreaks = input.bool(true, "学习模式标注枢轴趋势线突破", group = g3)
+
+string g4 = "4 · Al Brooks 候选线索（学习层）"
+bool showHLCount = input.bool(true, "显示 H1/H2 与 L1/L2 候选", group = g4)
+bool showMtr = input.bool(true, "显示 MTR 候选提示", group = g4)
+bool showMicroGap = input.bool(false, "面板附带未补 Micro Gap 计数", group = g4)
+bool showZoneBg = input.bool(false, "极值分区着色（默认关）", group = g4)
+bool enableHtf = input.bool(true, "启用高周期背景（HTF 无重绘）", group = g4)
+string htfMode = input.string("自动", "高周期选择", options = ["自动", "60", "240", "D", "W"], group = g4, tooltip = "自动：<=15m看1H，<=60m看4H，<=4H看日线，日线看周线，其余看月线。")
+
+string g5 = "5 · 事件表现对照（同向基线）"
+int statLookback = input.int(1000, "统计滚动窗口（已收盘 K 线数）", 100, 3000, group = g5)
+int statHorizon = input.int(10, "事件后观察根数", 3, 50, group = g5)
+float statTargetAtr = input.float(1.0, "对称止盈止损宽度（ATR 倍数）", minval = 0.2, step = 0.1, group = g5)
+int statMinSamples = input.int(30, "显示比例的最小有效样本数", 5, 200, group = g5)
+int statBaseEvery = input.int(5, "同向非事件基线采样间隔（根）", 2, 20, group = g5)
+
+string g6 = "6 · 配色"
+color cBull = input.color(#009788, "多头主色", group = g6)
+color cBear = input.color(#E45756, "空头主色", group = g6)
+color cEma = input.color(#4278ED, "EMA20 色", group = g6)
+color cObBull = input.color(#477DE0, "多头 OB", group = g6)
+color cObBear = input.color(#CB7320, "空头 OB", group = g6)
+color cGapBull = input.color(#26A69A, "多头缺口", group = g6)
+color cGapBear = input.color(#EF5350, "空头缺口", group = g6)
+color cBrk = input.color(#8E6CEF, "Breaker / 通道突破", group = g6)
+color cMuted = input.color(#8A93A3, "中性色", group = g6)
+
+// 显示模式派生开关（仅影响绘制，不影响后台计算）
+bool isMinimal = displayMode == "极简模式"
+bool isLearning = displayMode == "学习模式"
+bool drawPivots = not isMinimal and showPivots
+bool drawConfirmDots = not isMinimal and showConfirmDot
+bool drawSweeps = not isMinimal and showSweeps
+bool drawMajor = not isMinimal and showMajor
+bool drawFvg = not isMinimal and showFvg
+bool drawOpenGap = not isMinimal and showOpenGap
+bool drawOb = not isMinimal and showOb
+bool drawPivotTl = not isMinimal and showPivotTl
+bool drawTests = not isMinimal and showTests
+bool drawTlBrkPlot = isLearning and showTlBreaks
+bool drawHL = isLearning and showHLCount
+bool drawMtr = isLearning and showMtr
+bool drawStats = showStatsCard and isLearning
+
+// ============================================================================
+// 二、自定义数据结构（UDT）
+// ============================================================================
+type MarketStructure
+    int bias = 0
+    float lastHigh = na
+    float prevHigh = na
+    int lastHighBar = na
+    int prevHighBar = na
+    int lastHighConfirm = na
+    bool highOpen = false
+    bool highSwept = false
+    float lastLow = na
+    float prevLow = na
+    int lastLowBar = na
+    int prevLowBar = na
+    int lastLowConfirm = na
+    bool lowOpen = false
+    bool lowSwept = false
+    string lastBreakType = "无"
+    int lastBreakDir = 0
+    float lastBreakPrice = na
+    int lastBreakBar = na
+    float legHigh = na
+    float legLow = na
+    int legHighBar = na
+    int legLowBar = na
+
+type MarketContext
+    int direction = 0         // 1=偏多, -1=偏空, 0=中性/争夺
+    string phase = "初始化"     // 强突破 / 窄通道 / 宽通道 / 交易区间 / 突破模式
+    string prevPhase = ""
+    string pendingPhase = ""
+    int pendingCount = 0
+    string motion = "观察中"
+    string transition = "初始化"
+    float overlap20 = na
+    float dirEff20 = na
+    float netChg20 = na
+    int emaCross20 = 0
+    int strongBull20 = 0
+    int strongBear20 = 0
+    int failBrk20 = 0
+
+type PriceZone
+    string kind = ""
+    int dir = 0
+    float upper = na
+    float lower = na
+    int sourceBar = na
+    int confirmBar = na
+    bool tested = false
+    int testCount = 0
+    bool invalidated = false
+    bool isBreaker = false
+    bool statLogged = false
+    box rect = na
+    line midLine = na
+
+type BreakTracker
+    string kind = ""
+    int dir = 0
+    int triggerBar = na
+    float anchor = na
+    float slope = 0.0
+    float edge = na
+    bool followed = false
+    bool retested = false
+    bool failed = false
+    bool gapKept = false
+    bool reclaimed = false
+    int reclaimBar = na
+    int insideCnt = 0
+    bool active = false
+    string earlyOutcome = "待跟进"
+    string lastOutcome = "无"
+    int lastEventDir = 0
+    int lastEventBar = na
+    float lastEventAnchor = na
+
+type StatSample
+    int kind = 0       // 0=BOS, 1=CHoCH, 2=FVG首测, 3=OB首测, 4=Sweep, 5=H2/L2, 6=多头基线, 7=空头基线
+    int dir = 0
+    int startBar = na
+    bool armed = false
+    float distAtr = 0.0
+    float entry = na
+    float tp = na
+    float sl = na
+    int expireBar = na
+    int outcome = 0    // 1=先到有利, -1=先到不利, 0=到期未触, 2=同柱双触不明
+
+type ZoneQuery
+    PriceZone insideZone = na
+    PriceZone nearestAbove = na
+    float distAbove = na
+    PriceZone nearestBelow = na
+    float distBelow = na
+
+type StatBucket
+    int wins = 0
+    int losses = 0
+    int timeouts = 0
+    int ambig = 0
+
+type PivotTlState
+    bool dnActive = false
+    int dnX1 = na
+    float dnY1 = na
+    float dnSlope = 0.0
+    bool dnBroken = false
+    bool upActive = false
+    int upX1 = na
+    float upY1 = na
+    float upSlope = 0.0
+    bool upBroken = false
+    line dnLine = na
+    line upLine = na
+
+// ============================================================================
+// 三、通用辅助函数
+// ============================================================================
+clampX(int x) =>
+    math.max(0, math.max(x, bar_index - 4999))
+
+fmtPx(float p) =>
+    na(p) ? "—" : str.tostring(p, format.mintick)
+
+fmtDistPct(float fromPx, float toPx) =>
+    if na(fromPx) or na(toPx) or fromPx == 0.0
+        ""
+    else
+        float pct = ((toPx - fromPx) / fromPx) * 100.0
+        (pct >= 0 ? "+" : "") + str.tostring(pct, "0.00") + "%"
+
+pushLineFade(array<line> arr, array<color> cols, line ln, color baseCol, int limit) =>
+    if not na(ln)
+        array.push(arr, ln)
+        array.push(cols, baseCol)
+        while array.size(arr) > limit
+            line.delete(array.shift(arr))
+            array.shift(cols)
+
+pushLabelFade(array<label> arr, array<color> cols, array<bool> hasBg, label lb, color baseCol, bool bgFlag, int limit) =>
+    if not na(lb)
+        array.push(arr, lb)
+        array.push(cols, baseCol)
+        array.push(hasBg, bgFlag)
+        while array.size(arr) > limit
+            label.delete(array.shift(arr))
+            array.shift(cols)
+            array.shift(hasBg)
+
+applyLineFade(array<line> lns, array<color> cols, int baseBars) =>
+    int n = array.size(lns)
+    if n > 1 and n == array.size(cols) and baseBars > 0
+        for i = 0 to n - 2
+            line ln = array.get(lns, i)
+            color bc = array.get(cols, i)
+            int age = math.max(0, bar_index - line.get_x2(ln))
+            int fadeT = int(math.min(70, math.floor(float(age) / float(baseBars) * 60.0)))
+            line.set_color(ln, color.new(bc, fadeT))
+
+applyLabelFade(array<label> lbs, array<color> cols, array<bool> hasBg, int baseBars) =>
+    int n = array.size(lbs)
+    if n > 1 and n == array.size(cols) and n == array.size(hasBg) and baseBars > 0
+        for i = 0 to n - 2
+            label lb = array.get(lbs, i)
+            color bc = array.get(cols, i)
+            bool bgOn = array.get(hasBg, i)
+            int age = math.max(0, bar_index - label.get_x(lb))
+            int fadeT = int(math.min(70, math.floor(float(age) / float(baseBars) * 60.0)))
+            label.set_textcolor(lb, color.new(bc, fadeT))
+            if bgOn
+                label.set_color(lb, color.new(bc, math.min(95, 82 + int(math.floor(float(fadeT) * 0.2)))))
+
+isZoneHit(PriceZone z, float h, float l) =>
+    l <= z.upper and h >= z.lower
+
+zoneDistance(PriceZone z, float px) =>
+    if px >= z.lower and px <= z.upper
+        0.0
+    else if px < z.lower
+        z.lower - px
+    else
+        px - z.upper
+
+zoneLabel(PriceZone z) =>
+    string prefix = z.isBreaker ? "Breaker" : z.kind
+    string dirTxt = z.dir == 1 ? "多" : "空"
+    prefix + "(" + dirTxt + ") " + fmtPx(z.lower) + "~" + fmtPx(z.upper)
+
+deleteZoneDraw(PriceZone z) =>
+    if not na(z.rect)
+        box.delete(z.rect)
+        z.rect := na
+    if not na(z.midLine)
+        line.delete(z.midLine)
+        z.midLine := na
+    true
+
+zoneBaseColor(PriceZone z) =>
+    if z.isBreaker
+        cBrk
+    else if z.kind == "FVG"
+        z.dir == 1 ? cGapBull : cGapBear
+    else if z.kind == "OGap"
+        z.dir == 1 ? color.new(cBull, 10) : color.new(cBear, 10)
+    else
+        z.dir == 1 ? cObBull : cObBear
+
+createZoneDraw(PriceZone z, int rightBar) =>
+    color col = zoneBaseColor(z)
+    string tag = (z.isBreaker ? "BRK" : z.kind) + (z.dir == 1 ? " ↑" : " ↓")
+    int x1 = clampX(z.sourceBar)
+    int x2 = math.max(x1 + 1, rightBar)
+    z.rect := box.new(x1, z.upper, x2, z.lower, border_color = color.new(col, 68), bgcolor = color.new(col, z.kind == "OB" ? 89 : 92), text = tag, text_color = col, text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
+    if showZoneMid
+        float mid = (z.upper + z.lower) * 0.5
+        z.midLine := line.new(x1, mid, x2, mid, color = color.new(col, 68), style = line.style_dotted, width = 1)
+    true
+
+isSameZone(PriceZone a, PriceZone b) =>
+    not na(b) and a.kind == b.kind and a.dir == b.dir and a.confirmBar == b.confirmBar and a.sourceBar == b.sourceBar and a.upper == b.upper and a.lower == b.lower
+
+queryNearestZones(array<PriceZone> zs, float px) =>
+    ZoneQuery q = ZoneQuery.new()
+    int n = array.size(zs)
+    if n > 0 and not na(px)
+        for i = 0 to n - 1
+            PriceZone z = array.get(zs, i)
+            if not z.invalidated
+                if px >= z.lower and px <= z.upper
+                    if na(q.insideZone) or z.confirmBar >= q.insideZone.confirmBar
+                        q.insideZone := z
+                else if z.lower > px
+                    float d = z.lower - px
+                    if na(q.distAbove) or d < q.distAbove or (d == q.distAbove and z.confirmBar >= q.nearestAbove.confirmBar)
+                        q.distAbove := d
+                        q.nearestAbove := z
+                else if z.upper < px
+                    float d = px - z.upper
+                    if na(q.distBelow) or d < q.distBelow or (d == q.distBelow and z.confirmBar >= q.nearestBelow.confirmBar)
+                        q.distBelow := d
+                        q.nearestBelow := z
+    q
+
+hasOverlapOb(array<PriceZone> zs, float upper, float lower) =>
+    bool hit = false
+    int n = array.size(zs)
+    if n > 0
+        for i = 0 to n - 1
+            PriceZone z = array.get(zs, i)
+            if not z.invalidated and not z.isBreaker and z.kind == "OB"
+                if lower <= z.upper and upper >= z.lower
+                    hit := true
+                    break
+    hit
+
+trimZonesByKind(array<PriceZone> zs, string targetKind, int maxCnt) =>
+    int count = 0
+    int n = array.size(zs)
+    if n > 0
+        for i = 0 to n - 1
+            PriceZone z = array.get(zs, i)
+            bool matchKind = targetKind == "OB" ? (z.kind == "OB" or z.isBreaker) : (z.kind == targetKind and not z.isBreaker)
+            if matchKind
+                count += 1
+        while count > maxCnt
+            int removeIdx = -1
+            for i = 0 to array.size(zs) - 1
+                PriceZone z = array.get(zs, i)
+                bool matchKind = targetKind == "OB" ? (z.kind == "OB" or z.isBreaker) : (z.kind == targetKind and not z.isBreaker)
+                if matchKind
+                    removeIdx := i
+                    break
+            if removeIdx < 0
+                break
+            PriceZone old = array.remove(zs, removeIdx)
+            deleteZoneDraw(old)
+            count -= 1
+
+// 绘制水平突破线与中点标签（支持主/大结构同柱合并与渐隐淡化）
+drawBreakVisual(bool merged, bool isMain, int spanLen, int bDir, string bKind, float bLevel, int originBar, array<line> lns, array<color> lnCols, array<label> lbs, array<color> lbCols, array<bool> lbBg, int maxLns) =>
+    color ink = bDir == 1 ? cBull : cBear
+    string prefix = merged ? "主+大 " : (isMain ? "" : str.tostring(spanLen) + "·")
+    string cap = prefix + bKind + (bDir == 1 ? " ↑" : " ↓")
+    int x1 = clampX(nz(originBar, bar_index - 1))
+    int midX = int(math.floor((x1 + bar_index) / 2.0))
+    int lnW = merged or not isMain ? 2 : 1
+    string lnStyle = merged or not isMain ? line.style_solid : line.style_dashed
+    line brkLn = line.new(x1, bLevel, bar_index, bLevel, color = ink, style = lnStyle, width = lnW)
+    string lbStyle = merged or isMain ? (bDir == 1 ? label.style_label_down : label.style_label_up) : (bDir == 1 ? label.style_label_up : label.style_label_down)
+    bool hasBg = merged or not isMain
+    color lbBgCol = hasBg ? color.new(ink, 82) : color.new(ink, 100)
+    label brkLb = label.new(midX, bLevel, cap, style = lbStyle, color = lbBgCol, textcolor = ink, size = size.tiny, tooltip = cap + " @ " + fmtPx(bLevel) + "\n极值柱距今 " + str.tostring(bar_index - nz(originBar, bar_index)) + " 根")
+    pushLineFade(lns, lnCols, brkLn, ink, maxLns)
+    pushLabelFade(lbs, lbCols, lbBg, brkLb, ink, hasBg, maxLns * 2)
+
+// ============================================================================
+// 四、基础指标与滚动特征（全部在顶层每根无条件计算）
+// ============================================================================
+float ema20 = ta.ema(close, 20)
+float atr14 = ta.atr(14)
+float atrPrev = nz(atr14[1], atr14)
+float rngBar = math.max(0.0, high - low)
+float bodyBar = math.abs(close - open)
+float bodyRatio = rngBar > 0 ? bodyBar / rngBar : 0.0
+float closePos = rngBar > 0 ? (close - low) / rngBar : 0.5
+float prevClose = nz(close[1], open)
+
+// 强趋势 K 线（过滤大幅低开假阳线与高开假阴线）
+bool gapDownFakeBull = close > open and not na(close[1]) and close < close[1] - 0.5 * atrPrev
+bool gapUpFakeBear = close < open and not na(close[1]) and close > close[1] + 0.5 * atrPrev
+bool strongBullBar = bodyRatio >= 0.55 and closePos >= 0.70 and close > open and not gapDownFakeBull
+bool strongBearBar = bodyRatio >= 0.55 and closePos <= 0.30 and close < open and not gapUpFakeBear
+
+// 内包线 / 外包线（无未来路径假设）
+bool isIB = bar_index > 0 and high <= high[1] and low >= low[1]
+bool isOB = bar_index > 0 and high >= high[1] and low <= low[1] and (high > high[1] or low < low[1])
+
+// 买卖压力近 10 根 vs 前 10 根滚动指标（顶层无条件计算，随后仅在收盘时锁入快照）
+float bullScoreBar = strongBullBar ? 1.0 : (close > open and not gapDownFakeBull ? 0.45 : 0.0)
+float bearScoreBar = strongBearBar ? 1.0 : (close < open and not gapUpFakeBear ? 0.45 : 0.0)
+float bullAvgNow = ta.sma(bullScoreBar, 10)
+float bullAvgPrev = ta.sma(bullScoreBar[10], 10)
+float bearAvgNow = ta.sma(bearScoreBar, 10)
+float bearAvgPrev = ta.sma(bearScoreBar[10], 10)
+
+// MarketContext 所需的 20 根滚动特征（对齐 indicators.py 口径）
+float barOv = bar_index > 0 ? math.max(0.0, math.min(high, high[1]) - math.max(low, low[1])) / math.max(high - low, math.max(high[1] - low[1], 1e-9)) : 0.0
+float ov20 = ta.sma(barOv, 20)
+float absStep = bar_index > 0 ? math.abs(close - prevClose) : 0.0
+float path20 = math.sum(absStep, 20)
+float net20 = bar_index >= 20 ? close - close[20] : close - open
+float eff20 = path20 > 0 ? math.abs(net20) / path20 : 0.0
+float emaCrossBar = bar_index > 0 and ((close > ema20 and prevClose <= nz(ema20[1], ema20)) or (close < ema20 and prevClose >= nz(ema20[1], ema20))) ? 1.0 : 0.0
+float emaCross20F = math.sum(emaCrossBar, 20)
+float strongBullFlag = strongBullBar ? 1.0 : 0.0
+float strongBearFlag = strongBearBar ? 1.0 : 0.0
+float sb20F = math.sum(strongBullFlag, 20)
+float sr20F = math.sum(strongBearFlag, 20)
+
+// 已收盘确认快照（彻底隔离盘中未收盘 K 线抖动）
+var float confClose = na
+var float confEma20 = na
+var float confEmaPrev = na
+var float confAtr = na
+var float confBullNow = 0.0
+var float confBullPrev = 0.0
+var float confBearNow = 0.0
+var float confBearPrev = 0.0
+var float confOverlap20 = na
+var float confDirEff20 = na
+var float confNetChg20 = na
+var int confEmaCross20 = 0
+var int confStrongBull20 = 0
+var int confStrongBear20 = 0
+var int bullMcBars = 0
+var int bearMcBars = 0
+var int consecBull = 0
+var int consecBear = 0
+
+if barstate.isconfirmed
+    confEmaPrev := na(confEma20) ? ema20 : confEma20
+    confClose := close
+    confEma20 := ema20
+    confAtr := atr14
+    confBullNow := nz(bullAvgNow)
+    confBullPrev := nz(bullAvgPrev)
+    confBearNow := nz(bearAvgNow)
+    confBearPrev := nz(bearAvgPrev)
+    confOverlap20 := ov20
+    confDirEff20 := eff20
+    confNetChg20 := net20
+    confEmaCross20 := int(nz(emaCross20F, 0))
+    confStrongBull20 := int(nz(sb20F, 0))
+    confStrongBear20 := int(nz(sr20F, 0))
+    bullMcBars := (bar_index > 0 and low >= low[1]) ? (bullMcBars == 0 ? 2 : bullMcBars + 1) : 0
+    bearMcBars := (bar_index > 0 and high <= high[1]) ? (bearMcBars == 0 ? 2 : bearMcBars + 1) : 0
+    consecBull := close > open ? consecBull + 1 : 0
+    consecBear := close < open ? consecBear + 1 : 0
+
+// 主与大级别枢轴值（必须在顶层每根无条件计算）
+float intPh = ta.pivothigh(high, intSpan, intSpan)
+float intPl = ta.pivotlow(low, intSpan, intSpan)
+float majPh = ta.pivothigh(high, majSpan, majSpan)
+float majPl = ta.pivotlow(low, majSpan, majSpan)
+
+// 回归通道顶层计算（仅拟合上一根及更早收盘价，避免未来数据）
+fitLinreg(simple int len) =>
+    float endY = ta.linreg(close[1], len, 0)
+    float prevY = ta.linreg(close[1], len, 1)
+    float slope = endY - prevY
+    float r = nz(ta.correlation(close[1], bar_index[1], len), 0.0)
+    float sd = ta.stdev(close[1], len)
+    float rad = chanWidth * sd * math.sqrt(math.max(0.0, 1.0 - r * r))
+    [endY, slope, rad, math.abs(r)]
+
+int fixedRegLen = regMode == "自定义" ? customLen : (timeframe.in_seconds() <= 3600 ? 30 : 60)
+[ry1, rm1, rw1, rr1] = fitLinreg(regMode == "比较 30 和 60" ? 30 : fixedRegLen)
+[ry2, rm2, rw2, rr2] = fitLinreg(60)
+bool cmpReg = regMode == "比较 30 和 60"
+bool useLongReg = cmpReg and not na(ry2) and rr2 > rr1
+int regWindow = useLongReg ? 60 : (cmpReg ? 30 : fixedRegLen)
+float regY = useLongReg ? ry2 : ry1
+float regSlope = useLongReg ? rm2 : rm1
+float regRad = useLongReg ? rw2 : rw1
+float regMid = regY + regSlope
+float regUpper = regMid + regRad
+float regLower = regMid - regRad
+
+// 高周期已收盘背景（HTF 无重绘：函数内取 [1]/[2] 配合 lookahead_on）
+string htfTf = htfMode == "自动" ? (timeframe.in_seconds() <= 900 ? "60" : (timeframe.in_seconds() <= 3600 ? "240" : (timeframe.in_seconds() <= 14400 ? "D" : (timeframe.in_seconds() <= 86400 ? "W" : "M")))) : htfMode
+string htfName = htfTf == "60" ? "1H" : (htfTf == "240" ? "4H" : (htfTf == "D" ? "日线" : (htfTf == "W" ? "周线" : (htfTf == "M" ? "月线" : htfTf))))
+
+htfSnap() =>
+    float e20 = ta.ema(close, 20)
+    float atrH = ta.atr(14)
+    float rngH = math.max(0.0, high - low)
+    float bodyH = math.abs(close - open)
+    float cPosH = rngH > 0 ? (close - low) / rngH : 0.5
+    float prevCH = nz(close[1], open)
+    bool gapDnFB = close > open and not na(close[1]) and close < close[1] - 0.5 * nz(atrH[1], atrH)
+    bool gapUpFB = close < open and not na(close[1]) and close > close[1] + 0.5 * nz(atrH[1], atrH)
+    float sbFlag = rngH > 0 and bodyH / rngH >= 0.55 and cPosH >= 0.70 and close > open and not gapDnFB ? 1.0 : 0.0
+    float srFlag = rngH > 0 and bodyH / rngH >= 0.55 and cPosH <= 0.30 and close < open and not gapUpFB ? 1.0 : 0.0
+    float pathH = math.sum(bar_index > 0 ? math.abs(close - prevCH) : 0.0, 20)
+    float netH = bar_index >= 20 ? close - close[20] : close - open
+    float effH = pathH > 0 ? math.abs(netH) / pathH : 0.0
+    float crossH = bar_index > 0 and ((close > e20 and prevCH <= nz(e20[1], e20)) or (close < e20 and prevCH >= nz(e20[1], e20))) ? 1.0 : 0.0
+    float crossCntH = math.sum(crossH, 20)
+    float sbCntH = math.sum(sbFlag, 20)
+    float srCntH = math.sum(srFlag, 20)
+    [close[1], e20[1], e20[2], effH[1], netH[1], crossCntH[1], sbCntH[1], srCntH[1]]
+
+[htfC, htfE20, htfE20Prev, htfEff, htfNet, htfCrossF, htfSbF, htfSrF] = request.security(syminfo.tickerid, htfTf, htfSnap(), gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+int htfCross = int(nz(htfCrossF, 0))
+int htfSb = int(nz(htfSbF, 0))
+int htfSr = int(nz(htfSrF, 0))
+int htfSbDiff = htfSb - htfSr
+int htfDir = na(htfC) or na(htfE20) ? 0 : (htfC > htfE20 and (htfE20 >= nz(htfE20Prev, htfE20) or nz(htfNet, 0.0) > 0) ? 1 : (htfC < htfE20 and (htfE20 <= nz(htfE20Prev, htfE20) or nz(htfNet, 0.0) < 0) ? -1 : 0))
+string htfCtxTxt = "数据不足"
+if not na(htfC) and not na(htfE20)
+    if nz(htfEff, 0.0) >= 0.45 and ((htfSb >= 5 and htfSbDiff >= 3) or (htfSr >= 5 and htfSbDiff <= -3)) and htfCross <= 1
+        htfCtxTxt := htfDir == 1 ? "多头强破" : "空头强破"
+    else if nz(htfEff, 0.0) >= 0.28 and htfCross <= 2 and math.abs(htfSbDiff) >= 2
+        htfCtxTxt := htfDir == 1 ? "上升窄通道" : "下降窄通道"
+    else if nz(htfEff, 0.0) < 0.22 and htfCross >= 4 and math.abs(htfSbDiff) <= 2
+        htfCtxTxt := "交易区间"
+    else
+        htfCtxTxt := htfDir == 1 ? "上升宽通道" : (htfDir == -1 ? "下降宽通道" : "双向震荡")
+
+// ============================================================================
+// 五、核心状态更新函数（按严格无未来数据时序执行）
+// ============================================================================
+// 仅负责状态演化、摆动/扫荡标签，返回突破信息交由顶层统一绘制（支持双结构同柱合并）
+stepStructure(MarketStructure st, int spanLen, float phVal, float plVal, bool isMain, bool doPivotDraw, bool doConfDot, bool doSweepDraw, array<label> swingLbs, array<color> swingCols, array<bool> swingBg, array<label> confDotLbs, array<color> dotCols, array<bool> dotBg, array<label> sweepLbs, array<color> sweepCols, array<bool> sweepBg) =>
+    int bDir = 0
+    string bKind = ""
+    float bLevel = na
+    int bOriginBar = na
+    bool swH = false
+    bool swL = false
+    bool newPhConfirmed = false
+    bool newPlConfirmed = false
+    if barstate.isconfirmed
+        // 1. 先检查已有未破高/低点的扫荡与突破
+        if st.highOpen and not na(st.lastHigh)
+            if not st.highSwept and high > st.lastHigh and close <= st.lastHigh and open <= st.lastHigh
+                swH := true
+                st.highSwept := true
+            if close > st.lastHigh
+                bDir := 1
+                bLevel := st.lastHigh
+                bOriginBar := st.lastHighBar
+                st.highOpen := false
+        if bDir == 0 and st.lowOpen and not na(st.lastLow)
+            if not st.lowSwept and low < st.lastLow and close >= st.lastLow and open >= st.lastLow
+                swL := true
+                st.lowSwept := true
+            if close < st.lastLow
+                bDir := -1
+                bLevel := st.lastLow
+                bOriginBar := st.lastLowBar
+                st.lowOpen := false
+        if bDir != 0
+            bKind := st.bias == 0 ? "BO" : (st.bias == bDir ? "BOS" : "CHoCH")
+            bool wasFlip = st.bias != 0 and st.bias != bDir
+            st.bias := bDir
+            st.lastBreakType := bKind
+            st.lastBreakDir := bDir
+            st.lastBreakPrice := bLevel
+            st.lastBreakBar := bar_index
+            if wasFlip or na(st.legLow) or na(st.legHigh)
+                if bDir == 1
+                    st.legLow := nz(st.lastLow, low)
+                    st.legLowBar := nz(st.lastLowBar, bar_index)
+                    st.legHigh := high
+                    st.legHighBar := bar_index
+                else
+                    st.legHigh := nz(st.lastHigh, high)
+                    st.legHighBar := nz(st.lastHighBar, bar_index)
+                    st.legLow := low
+                    st.legLowBar := bar_index
+        if doSweepDraw and isMain and maxSweeps > 0
+            if swH
+                label shLb = label.new(bar_index, high, "扫高", style = label.style_label_down, color = color.new(cBear, 30), textcolor = color.white, size = size.tiny, tooltip = "刺穿前高 " + fmtPx(st.lastHigh) + " 后收回")
+                pushLabelFade(sweepLbs, sweepCols, sweepBg, shLb, cBear, true, maxSweeps)
+            if swL
+                label slLb = label.new(bar_index, low, "扫低", style = label.style_label_up, color = color.new(cBull, 30), textcolor = color.white, size = size.tiny, tooltip = "刺穿前低 " + fmtPx(st.lastLow) + " 后收回")
+                pushLabelFade(sweepLbs, sweepCols, sweepBg, slLb, cBull, true, maxSweeps)
+        // 2. 再登记本柱新确认的摆动高低点（极值柱为 bar_index - spanLen，确认柱为 bar_index）
+        float eps = nz(atr14[spanLen], atrPrev) * eqTol
+        if not na(phVal)
+            newPhConfirmed := true
+            string tagH = na(st.lastHigh) ? "H" : (math.abs(phVal - st.lastHigh) <= eps ? "EQH" : (phVal > st.lastHigh ? "HH" : "LH"))
+            int extBarH = math.max(0, bar_index - spanLen)
+            st.prevHigh := st.lastHigh
+            st.prevHighBar := st.lastHighBar
+            st.lastHigh := phVal
+            st.lastHighBar := extBarH
+            st.lastHighConfirm := bar_index
+            st.highOpen := true
+            st.highSwept := false
+            if isMain and doPivotDraw and maxSwings > 0
+                int lblXH = anchorSwingAtPivot ? clampX(extBarH) : bar_index
+                label pHlb = label.new(lblXH, phVal, tagH, style = label.style_label_down, color = color.new(cBear, 100), textcolor = cBear, size = size.tiny, tooltip = tagH + " 极值 " + fmtPx(phVal) + "\n极值柱发生，第 " + str.tostring(spanLen) + " 根收盘确认")
+                pushLabelFade(swingLbs, swingCols, swingBg, pHlb, cBear, false, maxSwings)
+                if doConfDot
+                    label cDotH = label.new(bar_index, high, "·", style = label.style_none, textcolor = color.new(cBear, 25), size = size.small, tooltip = tagH + " 在此柱收盘确认")
+                    pushLabelFade(confDotLbs, dotCols, dotBg, cDotH, cBear, false, maxSwings)
+        if not na(plVal)
+            newPlConfirmed := true
+            string tagL = na(st.lastLow) ? "L" : (math.abs(plVal - st.lastLow) <= eps ? "EQL" : (plVal < st.lastLow ? "LL" : "HL"))
+            int extBarL = math.max(0, bar_index - spanLen)
+            st.prevLow := st.lastLow
+            st.prevLowBar := st.lastLowBar
+            st.lastLow := plVal
+            st.lastLowBar := extBarL
+            st.lastLowConfirm := bar_index
+            st.lowOpen := true
+            st.lowSwept := false
+            if isMain and doPivotDraw and maxSwings > 0
+                int lblXL = anchorSwingAtPivot ? clampX(extBarL) : bar_index
+                label pLlb = label.new(lblXL, plVal, tagL, style = label.style_label_up, color = color.new(cBull, 100), textcolor = cBull, size = size.tiny, tooltip = tagL + " 极值 " + fmtPx(plVal) + "\n极值柱发生，第 " + str.tostring(spanLen) + " 根收盘确认")
+                pushLabelFade(swingLbs, swingCols, swingBg, pLlb, cBull, false, maxSwings)
+                if doConfDot
+                    label cDotL = label.new(bar_index, low, "·", style = label.style_none, textcolor = color.new(cBull, 25), size = size.small, tooltip = tagL + " 在此柱收盘确认")
+                    pushLabelFade(confDotLbs, dotCols, dotBg, cDotL, cBull, false, maxSwings)
+        // 3. 持续跟踪当前波段极值（拆为独立互斥 if 避免分支类型冲突）
+        if st.bias == 1
+            if na(st.legHigh) or high > st.legHigh
+                st.legHigh := high
+                st.legHighBar := bar_index
+            if na(st.legLow)
+                st.legLow := low
+                st.legLowBar := bar_index
+        if st.bias == -1
+            if na(st.legLow) or low < st.legLow
+                st.legLow := low
+                st.legLowBar := bar_index
+            if na(st.legHigh)
+                st.legHigh := high
+                st.legHighBar := bar_index
+        if st.bias == 0
+            st.legHigh := na(st.legHigh) ? high : math.max(st.legHigh, high)
+            st.legLow := na(st.legLow) ? low : math.min(st.legLow, low)
+    [bDir, bKind, bLevel, bOriginBar, swH, swL, newPhConfirmed, newPlConfirmed]
+
+// 独立突破追踪器：双生命周期（早期跟进窗口 + 持续监测缺口与突破位收复）
+stepTracker(BreakTracker t, int trigDir, float trigAnchor, float trigSlope, float trigEdge, int maxWatch) =>
+    bool nowFollow = false
+    bool nowRetest = false
+    bool nowFail = false
+    if barstate.isconfirmed
+        // A. 持续生命周期：不受 maxWatch 限制
+        if t.lastEventDir != 0 and not na(t.triggerBar) and bar_index > t.triggerBar
+            float liveProj = t.anchor + t.slope * (bar_index - t.triggerBar)
+            if t.gapKept and (t.lastEventDir == 1 ? low <= liveProj : high >= liveProj)
+                t.gapKept := false
+            if t.lastEventDir * (close - liveProj) < 0
+                t.reclaimed := true
+                if na(t.reclaimBar)
+                    t.reclaimBar := bar_index
+            if t.lastEventDir * (close - liveProj) > 0
+                t.reclaimed := false
+        // B. 早期观察窗口：修复第 N 根命中跟进/回测时跳过 active := false 的边界 Bug
+        if t.active and bar_index - t.triggerBar <= maxWatch
+            float proj = t.anchor + t.slope * (bar_index - t.triggerBar)
+            bool outside = t.dir * (close - proj) > 0
+            bool back = t.dir * (close - proj) < 0
+            t.insideCnt := back ? t.insideCnt + 1 : 0
+            nowFail := t.insideCnt >= 2
+            nowFollow := not t.followed and t.dir * (close - t.edge) > 0 and t.dir * (close - open) > 0
+            nowRetest := not t.retested and outside and (t.dir == 1 ? low <= proj : high >= proj)
+            t.followed := t.followed or nowFollow
+            t.retested := t.retested or nowRetest
+            t.failed := t.failed or nowFail
+            if nowFail
+                t.earlyOutcome := "早期失败"
+            else if nowRetest
+                t.earlyOutcome := "回测收回"
+            else if nowFollow
+                t.earlyOutcome := "早跟进"
+            if nowFail or bar_index - t.triggerBar >= maxWatch
+                t.active := false
+                if not t.failed and t.earlyOutcome == "待跟进"
+                    t.earlyOutcome := "无跟进"
+        // C. 合成当前可读状态
+        if t.lastEventDir != 0
+            t.lastOutcome := t.failed ? "早期失败" : (t.reclaimed ? (t.followed ? "早跟进·已收复" : "突破已收复") : (t.earlyOutcome + (t.gapKept ? "·缺口在" : "·缺口已补")))
+        // D. 新突破覆盖重置
+        if trigDir != 0 and not na(trigAnchor)
+            t.dir := trigDir
+            t.triggerBar := bar_index
+            t.anchor := trigAnchor
+            t.slope := trigSlope
+            t.edge := trigEdge
+            t.followed := false
+            t.retested := false
+            t.failed := false
+            t.gapKept := true
+            t.reclaimed := false
+            t.reclaimBar := na
+            t.insideCnt := 0
+            t.active := true
+            t.earlyOutcome := "待跟进"
+            t.lastOutcome := "待跟进"
+            t.lastEventDir := trigDir
+            t.lastEventBar := bar_index
+            t.lastEventAnchor := trigAnchor
+    [nowFollow, nowRetest, nowFail]
+
+// 统计样本入队与更新
+enqueueStat(array<StatSample> pending, int kind, int dir, float distAtr) =>
+    if dir != 0 and not na(distAtr) and distAtr > 0
+        StatSample s = StatSample.new(kind, dir, bar_index, false, distAtr, na, na, na, na, 0)
+        array.push(pending, s)
+
+stepStats(array<StatSample> pending, array<StatSample> done, int lookback, int horizon) =>
+    int pIdx = array.size(pending) - 1
+    while pIdx >= 0
+        StatSample s = array.get(pending, pIdx)
+        if not s.armed
+            if bar_index > s.startBar
+                s.armed := true
+                s.entry := open
+                s.tp := open + s.dir * s.distAtr
+                s.sl := open - s.dir * s.distAtr
+                s.expireBar := bar_index + horizon - 1
+        if s.armed
+            bool hitTp = s.dir == 1 ? high >= s.tp : low <= s.tp
+            bool hitSl = s.dir == 1 ? low <= s.sl : high >= s.sl
+            bool settled = false
+            if hitTp and hitSl
+                s.outcome := 2
+                settled := true
+            else if hitTp
+                s.outcome := 1
+                settled := true
+            else if hitSl
+                s.outcome := -1
+                settled := true
+            else if bar_index >= s.expireBar
+                s.outcome := 0
+                settled := true
+            if settled
+                array.push(done, array.remove(pending, pIdx))
+        pIdx -= 1
+    int dIdx = array.size(done) - 1
+    while dIdx >= 0
+        StatSample oldS = array.get(done, dIdx)
+        if oldS.startBar < bar_index - lookback
+            array.remove(done, dIdx)
+        dIdx -= 1
+
+calcStatBucket(array<StatSample> done, int targetKind, int filterDir) =>
+    StatBucket b = StatBucket.new()
+    int n = array.size(done)
+    if n > 0
+        for i = 0 to n - 1
+            StatSample s = array.get(done, i)
+            if s.kind == targetKind and (filterDir == 0 or s.dir == filterDir)
+                if s.outcome == 1
+                    b.wins += 1
+                else if s.outcome == -1
+                    b.losses += 1
+                else if s.outcome == 0
+                    b.timeouts += 1
+                else if s.outcome == 2
+                    b.ambig += 1
+    b
+
+// 按事件自身多空构成加权同向非事件基线对照
+fmtMatchEdgeCell(StatBucket evL, StatBucket evS, StatBucket baseL, StatBucket baseS, int minN) =>
+    int nEvL = evL.wins + evL.losses + evL.timeouts
+    int nEvS = evS.wins + evS.losses + evS.timeouts
+    int nEv = nEvL + nEvS
+    if nEv < minN
+        "样本不足 (" + str.tostring(nEv) + "/" + str.tostring(minN) + ")"
+    else
+        float evRate = float(evL.wins + evS.wins) / float(nEv) * 100.0
+        int nBL = baseL.wins + baseL.losses + baseL.timeouts
+        int nBS = baseS.wins + baseS.losses + baseS.timeouts
+        bool canL = nEvL == 0 or nBL >= minN
+        bool canS = nEvS == 0 or nBS >= minN
+        float baseRateL = nBL > 0 ? float(baseL.wins) / float(nBL) * 100.0 : 0.0
+        float baseRateS = nBS > 0 ? float(baseS.wins) / float(nBS) * 100.0 : 0.0
+        float weightedBase = canL and canS ? (float(nEvL) * baseRateL + float(nEvS) * baseRateS) / float(nEv) : na
+        float diffPp = not na(weightedBase) ? evRate - weightedBase : na
+        string baseTxt = not na(diffPp) ? " (同向差 " + (diffPp >= 0 ? "+" : "") + str.tostring(diffPp, "0.0") + "pp)" : ""
+        str.tostring(evRate, "0.0") + "% n=" + str.tostring(nEv) + baseTxt
+
+// ============================================================================
+// 六、实例初始化与逐根状态演化
+// ============================================================================
+var MarketStructure intSt = MarketStructure.new()
+var MarketStructure majSt = MarketStructure.new()
+var MarketContext ctx = MarketContext.new()
+var BreakTracker structTrk = BreakTracker.new(kind = "结构")
+var BreakTracker chanTrk = BreakTracker.new(kind = "通道")
+var BreakTracker tlTrk = BreakTracker.new(kind = "趋势线")
+var PivotTlState tlState = PivotTlState.new()
+
+var array<label> intSwingLbs = array.new<label>()
+var array<color> intSwingCols = array.new<color>()
+var array<bool> intSwingBg = array.new<bool>()
+var array<label> confDotLbs = array.new<label>()
+var array<color> confDotCols = array.new<color>()
+var array<bool> confDotBg = array.new<bool>()
+var array<line> intStructLns = array.new<line>()
+var array<color> intStructLnCols = array.new<color>()
+var array<label> intStructLbs = array.new<label>()
+var array<color> intStructLbCols = array.new<color>()
+var array<bool> intStructLbBg = array.new<bool>()
+var array<label> sweepLbs = array.new<label>()
+var array<color> sweepCols = array.new<color>()
+var array<bool> sweepBg = array.new<bool>()
+var array<label> majSwingLbs = array.new<label>()
+var array<color> majSwingCols = array.new<color>()
+var array<bool> majSwingBg = array.new<bool>()
+var array<line> majStructLns = array.new<line>()
+var array<color> majStructLnCols = array.new<color>()
+var array<label> majStructLbs = array.new<label>()
+var array<color> majStructLbCols = array.new<color>()
+var array<bool> majStructLbBg = array.new<bool>()
+var array<label> eventLbs = array.new<label>()
+var array<color> eventLbCols = array.new<color>()
+var array<bool> eventLbBg = array.new<bool>()
+var array<int> failBars = array.new<int>()
+
+var array<PriceZone> zones = array.new<PriceZone>()
+var array<StatSample> statPending = array.new<StatSample>()
+var array<StatSample> statDone = array.new<StatSample>()
+
+// 1) 结算统计样本（使用本根已收盘 K 线）
+if barstate.isconfirmed
+    stepStats(statPending, statDone, statLookback, statHorizon)
+
+// 2) 更新双层市场结构（返回原始突破信息，随后统一绘制并合并同柱同价）
+[intDir, intKind, intLevel, intOrigin, intSwH, intSwL, intNewPh, intNewPl] = stepStructure(intSt, intSpan, intPh, intPl, true, drawPivots, drawConfirmDots, drawSweeps, intSwingLbs, intSwingCols, intSwingBg, confDotLbs, confDotCols, confDotBg, sweepLbs, sweepCols, sweepBg)
+[majDir, majKind, majLevel, majOrigin, majSwH, majSwL, majNewPh, majNewPl] = stepStructure(majSt, majSpan, majPh, majPl, false, false, false, false, majSwingLbs, majSwingCols, majSwingBg, confDotLbs, confDotCols, confDotBg, sweepLbs, sweepCols, sweepBg)
+
+if barstate.isconfirmed
+    bool isMergedBreak = intDir != 0 and majDir == intDir and not na(intLevel) and not na(majLevel) and math.abs(intLevel - majLevel) <= nz(confAtr, atrPrev) * 0.15
+    if isMergedBreak
+        drawBreakVisual(true, true, intSpan, intDir, intKind, intLevel, intOrigin, intStructLns, intStructLnCols, intStructLbs, intStructLbCols, intStructLbBg, maxStructLines)
+    if not isMergedBreak and intDir != 0
+        drawBreakVisual(false, true, intSpan, intDir, intKind, intLevel, intOrigin, intStructLns, intStructLnCols, intStructLbs, intStructLbCols, intStructLbBg, maxStructLines)
+    if not isMergedBreak and majDir != 0 and drawMajor
+        drawBreakVisual(false, false, majSpan, majDir, majKind, majLevel, majOrigin, majStructLns, majStructLnCols, majStructLbs, majStructLbCols, majStructLbBg, math.max(2, maxStructLines))
+
+// 3) 回归通道逆原斜率出轨（含冷却防抖）
+bool rawChanUp = barstate.isconfirmed and not na(regY) and regSlope < 0 and close[1] <= regY + regRad and close > regUpper
+bool rawChanDn = barstate.isconfirmed and not na(regY) and regSlope > 0 and close[1] >= regY - regRad and close < regLower
+var int lastChanExitBar = na
+var int lastChanExitDir = 0
+bool chanExitUp = rawChanUp and (lastChanExitDir != 1 or na(lastChanExitBar) or bar_index - lastChanExitBar >= chanExitCooldown)
+bool chanExitDn = rawChanDn and (lastChanExitDir != -1 or na(lastChanExitBar) or bar_index - lastChanExitBar >= chanExitCooldown)
+if chanExitUp
+    lastChanExitDir := 1
+    lastChanExitBar := bar_index
+if chanExitDn
+    lastChanExitDir := -1
+    lastChanExitBar := bar_index
+int chanExitDir = chanExitUp ? 1 : (chanExitDn ? -1 : 0)
+float chanExitLevel = chanExitUp ? regUpper : (chanExitDn ? regLower : na)
+
+// 4) 枢轴趋势线：先检测旧线突破，再登记新确认枢轴连线
+int tlBreakDir = 0
+float tlBreakAnchor = na
+float tlBreakSlope = 0.0
+if barstate.isconfirmed
+    if tlState.dnActive and not tlState.dnBroken and not na(tlState.dnX1)
+        float dnNow = tlState.dnY1 + tlState.dnSlope * (bar_index - tlState.dnX1)
+        float dnPrev = tlState.dnY1 + tlState.dnSlope * (bar_index - 1 - tlState.dnX1)
+        if close[1] <= dnPrev and close > dnNow
+            tlBreakDir := 1
+            tlBreakAnchor := dnNow
+            tlBreakSlope := tlState.dnSlope
+            tlState.dnBroken := true
+    if tlBreakDir == 0 and tlState.upActive and not tlState.upBroken and not na(tlState.upX1)
+        float upNow = tlState.upY1 + tlState.upSlope * (bar_index - tlState.upX1)
+        float upPrev = tlState.upY1 + tlState.upSlope * (bar_index - 1 - tlState.upX1)
+        if close[1] >= upPrev and close < upNow
+            tlBreakDir := -1
+            tlBreakAnchor := upNow
+            tlBreakSlope := tlState.upSlope
+            tlState.upBroken := true
+    if intNewPh and not na(intSt.prevHigh) and not na(intSt.prevHighBar) and intSt.lastHigh < intSt.prevHigh and intSt.lastHighBar > intSt.prevHighBar
+        tlState.dnActive := true
+        tlState.dnX1 := intSt.prevHighBar
+        tlState.dnY1 := intSt.prevHigh
+        tlState.dnSlope := (intSt.lastHigh - intSt.prevHigh) / (intSt.lastHighBar - intSt.prevHighBar)
+        tlState.dnBroken := false
+    if intNewPl and not na(intSt.prevLow) and not na(intSt.prevLowBar) and intSt.lastLow > intSt.prevLow and intSt.lastLowBar > intSt.prevLowBar
+        tlState.upActive := true
+        tlState.upX1 := intSt.prevLowBar
+        tlState.upY1 := intSt.prevLow
+        tlState.upSlope := (intSt.lastLow - intSt.prevLow) / (intSt.lastLowBar - intSt.prevLowBar)
+        tlState.upBroken := false
+
+// 5) 三类突破事件独立追踪（互不覆盖）
+int oldStructDir = structTrk.dir
+[stFT, stRetest, stFail] = stepTracker(structTrk, intDir, intLevel, 0.0, intDir == 1 ? high : low, watchBars)
+[chFT, chRetest, chFail] = stepTracker(chanTrk, chanExitDir, chanExitLevel, chanExitDir != 0 ? regSlope : 0.0, chanExitDir == 1 ? high : low, watchBars)
+[tlFT, tlRetest, tlFail] = stepTracker(tlTrk, tlBreakDir, tlBreakAnchor, tlBreakSlope, tlBreakDir == 1 ? high : low, watchBars)
+
+// 记录近 20 根内突破失败次数（供 MarketContext 使用）
+if barstate.isconfirmed
+    if stFail or chFail or tlFail
+        array.push(failBars, bar_index)
+    int fIdx = array.size(failBars) - 1
+    while fIdx >= 0
+        if array.get(failBars, fIdx) < bar_index - 20
+            array.remove(failBars, fIdx)
+        fIdx -= 1
+
+// 6) 价格区域生命周期管理（先更新旧区与首测统计，再创建本柱新区）
+if barstate.isconfirmed
+    int zIdx = array.size(zones) - 1
+    while zIdx >= 0
+        PriceZone z = array.get(zones, zIdx)
+        bool touched = isZoneHit(z, high, low)
+        if touched and bar_index > z.confirmBar
+            if not z.tested
+                z.tested := true
+            z.testCount += 1
+            if not z.statLogged and not z.isBreaker
+                z.statLogged := true
+                if z.kind == "FVG"
+                    enqueueStat(statPending, 2, z.dir, atrPrev * statTargetAtr)
+                else if z.kind == "OB"
+                    enqueueStat(statPending, 3, z.dir, atrPrev * statTargetAtr)
+        float midZ = (z.upper + z.lower) * 0.5
+        bool brokenDown = zoneMitMode == "收盘穿透" ? close < z.lower : (zoneMitMode == "影线触穿" ? low <= z.lower : close < midZ)
+        bool brokenUp = zoneMitMode == "收盘穿透" ? close > z.upper : (zoneMitMode == "影线触穿" ? high >= z.upper : close > midZ)
+        bool isInvalid = z.dir == 1 ? brokenDown : brokenUp
+        if isInvalid
+            if z.kind == "OB" and not z.isBreaker and obKeepBreakers
+                deleteZoneDraw(z)
+                z.isBreaker := true
+                z.dir := -z.dir
+                z.tested := false
+                z.testCount := 0
+                z.statLogged := false
+                z.confirmBar := bar_index
+                if drawOb
+                    createZoneDraw(z, bar_index + extBars)
+                z.invalidated := false
+            else
+                deleteZoneDraw(z)
+                PriceZone _removed = array.remove(zones, zIdx)
+                z.invalidated := true
+        zIdx -= 1
+
+    float fvgMin = atrPrev * fvgMinAtr
+    bool fvgUp = bar_index >= 2 and low > high[2] and (low - high[2]) >= fvgMin
+    bool fvgDn = bar_index >= 2 and high < low[2] and (low[2] - high) >= fvgMin
+    if fvgUp or fvgDn
+        PriceZone nzFvg = PriceZone.new(kind = "FVG", dir = fvgUp ? 1 : -1, upper = fvgUp ? low : low[2], lower = fvgUp ? high[2] : high, sourceBar = bar_index - 2, confirmBar = bar_index)
+        if drawFvg
+            createZoneDraw(nzFvg, bar_index + extBars)
+        array.push(zones, nzFvg)
+        trimZonesByKind(zones, "FVG", maxFvg)
+
+    float ogMin = atrPrev * openGapMinAtr
+    bool ogUp = bar_index >= 1 and low > high[1] and (low - high[1]) >= ogMin
+    bool ogDn = bar_index >= 1 and high < low[1] and (low[1] - high) >= ogMin
+    if ogUp or ogDn
+        PriceZone nzOg = PriceZone.new(kind = "OGap", dir = ogUp ? 1 : -1, upper = ogUp ? low : low[1], lower = ogUp ? high[1] : high, sourceBar = bar_index - 1, confirmBar = bar_index)
+        if drawOpenGap
+            createZoneDraw(nzOg, bar_index + extBars)
+        array.push(zones, nzOg)
+        trimZonesByKind(zones, "OGap", maxOpenGap)
+
+    if intDir != 0
+        float obTop = na
+        float obBot = na
+        int obSrc = na
+        for i = 1 to obLookback
+            if bar_index >= i and intDir * (close[i] - open[i]) < 0
+                obTop := high[i]
+                obBot := low[i]
+                obSrc := bar_index - i
+                break
+        if not na(obTop) and not na(obBot) and obTop > obBot
+            bool skipOverlap = obHideOverlap and hasOverlapOb(zones, obTop, obBot)
+            if not skipOverlap
+                PriceZone nzOb = PriceZone.new(kind = "OB", dir = intDir, upper = obTop, lower = obBot, sourceBar = obSrc, confirmBar = bar_index)
+                if drawOb
+                    createZoneDraw(nzOb, bar_index + extBars)
+                array.push(zones, nzOb)
+                trimZonesByKind(zones, "OB", maxOb)
+
+// 7) Brooks 微缺口计数（未补 Micro Gap 数）
+var array<float> mgUpper = array.new<float>()
+var array<float> mgLower = array.new<float>()
+var array<int> mgDir = array.new<int>()
+if barstate.isconfirmed and bar_index >= 2
+    int mIdx = array.size(mgDir) - 1
+    while mIdx >= 0
+        int md = array.get(mgDir, mIdx)
+        bool filled = md == 1 ? low <= array.get(mgLower, mIdx) : high >= array.get(mgUpper, mIdx)
+        if filled
+            array.remove(mgUpper, mIdx)
+            array.remove(mgLower, mIdx)
+            array.remove(mgDir, mIdx)
+        mIdx -= 1
+    if low > high[2]
+        array.push(mgUpper, low)
+        array.push(mgLower, high[2])
+        array.push(mgDir, 1)
+    else if high < low[2]
+        array.push(mgUpper, low[2])
+        array.push(mgLower, high)
+        array.push(mgDir, -1)
+    while array.size(mgDir) > 12
+        array.shift(mgUpper)
+        array.shift(mgLower)
+        array.shift(mgDir)
+
+// 8) Brooks H1/H2 与 L1/L2 有限状态机（修复 3<->4 循环，状态 5 表示二次失败待重估）
+// 0=待回调, 1=待H1/L1, 2=H1/L1腿, 3=待H2/L2, 4=H2/L2腿, 5=二次入场失败(需重估背景)
+var int hState = 0
+var int lState = 0
+bool h1Sig = false
+bool h2Sig = false
+bool l1Sig = false
+bool l2Sig = false
+if barstate.isconfirmed and bar_index > 1
+    if intSt.bias != 1 or intDir == 1 or (not na(intSt.legHigh) and high > intSt.legHigh)
+        hState := 0
+    else if not isIB and not isOB
+        bool newPullH = high < high[1] or low < low[1]
+        bool brkUpH = high > high[1]
+        if hState == 0 and newPullH
+            hState := 1
+        else if hState == 1 and brkUpH
+            h1Sig := true
+            hState := 2
+        else if hState == 2 and newPullH
+            hState := 3
+        else if hState == 3 and brkUpH
+            h2Sig := true
+            hState := 4
+        else if hState == 4 and newPullH
+            hState := 5
+        hState := hState
+    if intSt.bias != -1 or intDir == -1 or (not na(intSt.legLow) and low < intSt.legLow)
+        lState := 0
+    else if not isIB and not isOB
+        bool newPullL = low > low[1] or high > high[1]
+        bool brkDnL = low < low[1]
+        if lState == 0 and newPullL
+            lState := 1
+        else if lState == 1 and brkDnL
+            l1Sig := true
+            lState := 2
+        else if lState == 2 and newPullL
+            lState := 3
+        else if lState == 3 and brkDnL
+            l2Sig := true
+            lState := 4
+        else if lState == 4 and newPullL
+            lState := 5
+        lState := lState
+
+// 9) Brooks MTR 候选状态机（首次反推幅度、有效测试带上下界、动能衰减与强K拦截）
+// mtrStage: 0=无, 1=已反向破趋势线/通道出轨, 2=已在有效测试带完成弱回测
+var int mtrDir = 0
+var int mtrStage = 0
+var float mtrRefPx = na
+var float mtrPbExtreme = na
+var float mtrInitPress = 0.0
+var int mtrRetestStrong = 0
+var int mtrStartBar = na
+bool mtrUpCand = false
+bool mtrDnCand = false
+if barstate.isconfirmed
+    float mtrAtr = nz(confAtr, atrPrev)
+    if mtrStage > 0 and bar_index - mtrStartBar > 60
+        mtrStage := 0
+        mtrDir := 0
+        mtrRetestStrong := 0
+    if mtrStage == 0
+        if intSt.bias == 1 and (chanExitDn or tlBreakDir == -1) and not na(intSt.legHigh)
+            mtrDir := -1
+            mtrRefPx := intSt.legHigh
+            mtrPbExtreme := low
+            mtrInitPress := confBullNow
+            mtrRetestStrong := 0
+            mtrStartBar := bar_index
+            mtrStage := 1
+        else if intSt.bias == -1 and (chanExitUp or tlBreakDir == 1) and not na(intSt.legLow)
+            mtrDir := 1
+            mtrRefPx := intSt.legLow
+            mtrPbExtreme := high
+            mtrInitPress := confBearNow
+            mtrRetestStrong := 0
+            mtrStartBar := bar_index
+            mtrStage := 1
+        mtrStage := mtrStage
+    else if mtrStage == 1
+        if mtrDir == -1
+            mtrPbExtreme := na(mtrPbExtreme) ? low : math.min(mtrPbExtreme, low)
+            float revAmp = mtrRefPx - mtrPbExtreme
+            if strongBullBar and close > mtrPbExtreme + 0.5 * revAmp
+                mtrRetestStrong += 1
+            float testPx = intNewPh and not na(intSt.lastHighBar) and intSt.lastHighBar >= mtrStartBar ? intSt.lastHigh : (intSwH ? high : na)
+            bool inTestBand = not na(testPx) and revAmp >= mtrAtr and testPx <= mtrRefPx + 0.35 * mtrAtr and testPx >= mtrPbExtreme + 0.45 * revAmp
+            bool weakMomentum = intSwH or (mtrRetestStrong < 2 and confBullNow <= mtrInitPress + 0.05)
+            if inTestBand and weakMomentum
+                mtrStage := 2
+            else if close > mtrRefPx + 0.6 * mtrAtr
+                mtrDir := 0
+                mtrRetestStrong := 0
+                mtrStage := 0
+            mtrStage := mtrStage
+        else if mtrDir == 1
+            mtrPbExtreme := na(mtrPbExtreme) ? high : math.max(mtrPbExtreme, high)
+            float revAmp = mtrPbExtreme - mtrRefPx
+            if strongBearBar and close < mtrPbExtreme - 0.5 * revAmp
+                mtrRetestStrong += 1
+            float testPx = intNewPl and not na(intSt.lastLowBar) and intSt.lastLowBar >= mtrStartBar ? intSt.lastLow : (intSwL ? low : na)
+            bool inTestBand = not na(testPx) and revAmp >= mtrAtr and testPx >= mtrRefPx - 0.35 * mtrAtr and testPx <= mtrPbExtreme - 0.45 * revAmp
+            bool weakMomentum = intSwL or (mtrRetestStrong < 2 and confBearNow <= mtrInitPress + 0.05)
+            if inTestBand and weakMomentum
+                mtrStage := 2
+            else if close < mtrRefPx - 0.6 * mtrAtr
+                mtrDir := 0
+                mtrRetestStrong := 0
+                mtrStage := 0
+            mtrStage := mtrStage
+        mtrStage := mtrStage
+    else if mtrStage == 2
+        if mtrDir == -1 and (strongBearBar or intDir == -1)
+            mtrDnCand := true
+            mtrDir := 0
+            mtrRetestStrong := 0
+            mtrStage := 0
+        else if mtrDir == -1 and close > mtrRefPx + 0.6 * mtrAtr
+            mtrDir := 0
+            mtrRetestStrong := 0
+            mtrStage := 0
+        else if mtrDir == 1 and (strongBullBar or intDir == 1)
+            mtrUpCand := true
+            mtrDir := 0
+            mtrRetestStrong := 0
+            mtrStage := 0
+        else if mtrDir == 1 and close < mtrRefPx - 0.6 * mtrAtr
+            mtrDir := 0
+            mtrRetestStrong := 0
+            mtrStage := 0
+        mtrStage := mtrStage
+
+// 10) 事件表现对照入队（纳入 H2/L2，并用已收盘均线方向采样非事件同向基线）
+if barstate.isconfirmed
+    float dist = atrPrev * statTargetAtr
+    bool hasMainEvent = (intDir != 0 and (intKind == "BOS" or intKind == "CHoCH")) or intSwH or intSwL or h2Sig or l2Sig
+    if intDir != 0 and intKind == "BOS"
+        enqueueStat(statPending, 0, intDir, dist)
+    if intDir != 0 and intKind == "CHoCH"
+        enqueueStat(statPending, 1, intDir, dist)
+    if intSwH
+        enqueueStat(statPending, 4, -1, dist)
+    if intSwL
+        enqueueStat(statPending, 4, 1, dist)
+    if h2Sig
+        enqueueStat(statPending, 5, 1, dist)
+    if l2Sig
+        enqueueStat(statPending, 5, -1, dist)
+    if not hasMainEvent and bar_index > 20 and bar_index % statBaseEvery == 0 and not na(confClose) and not na(confEma20)
+        if confClose > confEma20
+            enqueueStat(statPending, 6, 1, dist)
+        else if confClose < confEma20
+            enqueueStat(statPending, 7, -1, dist)
+
+// 11) 轻量化主图动态标签（FIFO 回收并同步颜色队列用于渐隐淡化）
+if barstate.isconfirmed
+    if drawTests and stFT
+        color cFt = oldStructDir == 1 ? cBull : cBear
+        pushLabelFade(eventLbs, eventLbCols, eventLbBg, label.new(bar_index, oldStructDir == 1 ? low : high, "·FT", style = oldStructDir == 1 ? label.style_label_up : label.style_label_down, color = color.new(cFt, 100), textcolor = cFt, size = size.tiny, tooltip = "结构突破早跟进"), cFt, false, 60)
+    if drawTests and stRetest
+        pushLabelFade(eventLbs, eventLbCols, eventLbBg, label.new(bar_index, oldStructDir == 1 ? low : high, "○", style = oldStructDir == 1 ? label.style_label_up : label.style_label_down, color = color.new(#4199CF, 100), textcolor = #4199CF, size = size.tiny, tooltip = "水平突破位回测收回"), #4199CF, false, 60)
+    if drawTests and stFail
+        pushLabelFade(eventLbs, eventLbCols, eventLbBg, label.new(bar_index, oldStructDir == 1 ? high : low, "✕", style = oldStructDir == 1 ? label.style_label_down : label.style_label_up, color = color.new(#DB8312, 100), textcolor = #DB8312, size = size.tiny, tooltip = "连续两次收回原结构内侧"), #DB8312, false, 60)
+    if drawHL and h1Sig
+        pushLabelFade(eventLbs, eventLbCols, eventLbBg, label.new(bar_index, low, "H1", style = label.style_label_up, color = color.new(cBull, 100), textcolor = color.new(cBull, 20), size = size.tiny, tooltip = "多头回调第1次上破前高候选"), cBull, false, 60)
+    if drawHL and h2Sig
+        pushLabelFade(eventLbs, eventLbCols, eventLbBg, label.new(bar_index, low, "H2", style = label.style_label_up, color = color.new(cBull, 75), textcolor = cBull, size = size.tiny, tooltip = "多头回调第2次上破前高候选"), cBull, true, 60)
+    if drawHL and l1Sig
+        pushLabelFade(eventLbs, eventLbCols, eventLbBg, label.new(bar_index, high, "L1", style = label.style_label_down, color = color.new(cBear, 100), textcolor = color.new(cBear, 20), size = size.tiny, tooltip = "空头回调第1次下破前低候选"), cBear, false, 60)
+    if drawHL and l2Sig
+        pushLabelFade(eventLbs, eventLbCols, eventLbBg, label.new(bar_index, high, "L2", style = label.style_label_down, color = color.new(cBear, 75), textcolor = cBear, size = size.tiny, tooltip = "空头回调第2次下破前低候选"), cBear, true, 60)
+    if drawMtr and mtrUpCand
+        pushLabelFade(eventLbs, eventLbCols, eventLbBg, label.new(bar_index, low, "MTR↑?", style = label.style_label_up, color = color.new(cBrk, 25), textcolor = color.white, size = size.tiny, tooltip = "主要趋势反转多头候选：有效破位 -> 有效测试带弱回测 -> 二次反推"), cBrk, true, 60)
+    if drawMtr and mtrDnCand
+        pushLabelFade(eventLbs, eventLbCols, eventLbBg, label.new(bar_index, high, "MTR↓?", style = label.style_label_down, color = color.new(cBrk, 25), textcolor = color.white, size = size.tiny, tooltip = "主要趋势反转空头候选：有效破位 -> 有效测试带弱回测 -> 二次反推"), cBrk, true, 60)
+
+// ============================================================================
+// 七、已收盘买卖压力、独立 Always In 与 MarketContext 三段演化
+// ============================================================================
+// 全部严格基于已收盘快照 conf*，杜绝盘中未收盘 K 线污染
+float bullDiff = confBullNow - confBullPrev
+float bearDiff = confBearNow - confBearPrev
+string bullLvl = confBullNow >= 0.45 ? "强" : (confBullNow >= 0.25 ? "中" : "弱")
+string bearLvl = confBearNow >= 0.45 ? "强" : (confBearNow >= 0.25 ? "中" : "弱")
+string bullTrd = bullDiff >= 0.08 ? "增强" : (bullDiff <= -0.08 ? "减弱" : "稳定")
+string bearTrd = bearDiff >= 0.08 ? "增强" : (bearDiff <= -0.08 ? "减弱" : "稳定")
+
+// 独立 Always In 评分引擎（不绑定 BOS/CHoCH 滞后结构）
+float aiBullPts = 0.0
+float aiBearPts = 0.0
+if confBullNow - confBearNow >= 0.12
+    aiBullPts += 1.5
+if confBearNow - confBullNow >= 0.12
+    aiBearPts += 1.5
+if not na(confClose) and not na(confEma20) and confClose > confEma20
+    aiBullPts += 1.0
+if not na(confClose) and not na(confEma20) and confClose < confEma20
+    aiBearPts += 1.0
+if not na(confEma20) and not na(confEmaPrev) and confEma20 > confEmaPrev
+    aiBullPts += 0.5
+if not na(confEma20) and not na(confEmaPrev) and confEma20 < confEmaPrev
+    aiBearPts += 0.5
+if bullMcBars >= 3 and bearMcBars < 3
+    aiBullPts += 1.0
+if bearMcBars >= 3 and bullMcBars < 3
+    aiBearPts += 1.0
+if consecBull >= 2
+    aiBullPts += 0.75
+if consecBear >= 2
+    aiBearPts += 0.75
+if nz(confDirEff20, 0.0) >= 0.25 and nz(confNetChg20, 0.0) > 0
+    aiBullPts += 1.0
+if nz(confDirEff20, 0.0) >= 0.25 and nz(confNetChg20, 0.0) < 0
+    aiBearPts += 1.0
+if (tlTrk.lastEventDir == 1 and not tlTrk.failed and not tlTrk.reclaimed) or (chanTrk.lastEventDir == 1 and not chanTrk.failed and not chanTrk.reclaimed)
+    aiBullPts += 0.75
+if (tlTrk.lastEventDir == -1 and not tlTrk.failed and not tlTrk.reclaimed) or (chanTrk.lastEventDir == -1 and not chanTrk.failed and not chanTrk.reclaimed)
+    aiBearPts += 0.75
+
+int aiDir = aiBullPts - aiBearPts >= 1.5 ? 1 : (aiBearPts - aiBullPts >= 1.5 ? -1 : 0)
+string aiStrTxt = "中性"
+if aiDir == 1
+    aiStrTxt := bullTrd == "增强" and bullLvl == "强" ? "增强" : (bullTrd == "减弱" or bearTrd == "增强" ? "减弱" : "稳定")
+else if aiDir == -1
+    aiStrTxt := bearTrd == "增强" and bearLvl == "强" ? "增强" : (bearTrd == "减弱" or bullTrd == "增强" ? "减弱" : "稳定")
+else
+    aiStrTxt := "争夺"
+
+string aiDirTxt = aiDir == 0 ? "双向争夺" : (aiDir == 1 ? (intSt.bias == -1 ? "短多候选(逆结构)" : "偏多 (Long)") : (intSt.bias == 1 ? "短空候选(逆结构)" : "偏空 (Short)"))
+
+// P2: 独立 MarketContext（严禁单阈值硬切，综合重叠、单/双向微通道、带方向推进效率、EMA穿越、强K、失败次数）
+if barstate.isconfirmed and bar_index >= 5
+    ctx.overlap20 := confOverlap20
+    ctx.dirEff20 := confDirEff20
+    ctx.netChg20 := confNetChg20
+    ctx.emaCross20 := confEmaCross20
+    ctx.strongBull20 := confStrongBull20
+    ctx.strongBear20 := confStrongBear20
+    ctx.failBrk20 := array.size(failBars)
+    bool bothTightMc = bullMcBars >= 3 and bearMcBars >= 3
+    bool singleTightMc = (bullMcBars >= 4 and bearMcBars < 3) or (bearMcBars >= 4 and bullMcBars < 3)
+    int sbDiff = ctx.strongBull20 - ctx.strongBear20
+    int ctxDir = nz(ctx.netChg20, 0.0) > 0 and sbDiff >= -1 ? 1 : (nz(ctx.netChg20, 0.0) < 0 and sbDiff <= 1 ? -1 : intSt.bias)
+    bool secondEntryFail = (ctxDir == 1 and hState == 5) or (ctxDir == -1 and lState == 5)
+    ctx.direction := ctxDir
+    string rawPhase = "宽通道"
+    if bothTightMc and nz(ctx.dirEff20, 0.0) < 0.25
+        rawPhase := "突破模式"
+    else if not secondEntryFail and nz(ctx.dirEff20, 0.0) >= 0.48 and ((ctx.strongBull20 >= 5 and sbDiff >= 3) or (ctx.strongBear20 >= 5 and sbDiff <= -3)) and ctx.emaCross20 <= 1 and ctx.failBrk20 == 0
+        rawPhase := ctxDir == 1 ? "多头强突破" : "空头强突破"
+    else if not secondEntryFail and (singleTightMc or (nz(ctx.dirEff20, 0.0) >= 0.30 and ctx.emaCross20 <= 2 and math.abs(sbDiff) >= 2 and not structTrk.reclaimed))
+        rawPhase := ctxDir == 1 ? "上升窄通道" : "下降窄通道"
+    else if nz(ctx.dirEff20, 0.0) < 0.22 and (ctx.emaCross20 >= 4 or ctx.failBrk20 >= 2) and math.abs(sbDiff) <= 2
+        rawPhase := "交易区间"
+    else
+        rawPhase := ctxDir == 1 ? "上升宽通道" : (ctxDir == -1 ? "下降宽通道" : "宽幅震荡")
+    // 连续 2 根已收盘确认才切换阶段，减少标签反复跳变
+    if ctx.phase == "初始化"
+        ctx.phase := rawPhase
+        ctx.pendingPhase := rawPhase
+        ctx.pendingCount := 1
+    else if rawPhase == ctx.phase
+        ctx.pendingPhase := rawPhase
+        ctx.pendingCount := 0
+    else if rawPhase == ctx.pendingPhase
+        ctx.pendingCount += 1
+        if ctx.pendingCount >= 2
+            ctx.prevPhase := ctx.phase
+            ctx.phase := rawPhase
+            ctx.pendingCount := 0
+        ctx.pendingCount := ctx.pendingCount
+    else
+        ctx.pendingPhase := rawPhase
+        ctx.pendingCount := 1
+    // 当前运动描述（分离于市场背景，二次入场失败联动提示重估）
+    if intSt.bias == -1 and aiDir == 1
+        ctx.motion := "强反弹中"
+    else if intSt.bias == 1 and aiDir == -1
+        ctx.motion := "回调承压"
+    else if secondEntryFail
+        ctx.motion := "二次失·重估"
+    else if ctx.phase == "交易区间" or aiDir == 0
+        ctx.motion := "双向争夺"
+    else if (intSt.bias == 1 and aiDir == 1) or (intSt.bias == -1 and aiDir == -1)
+        ctx.motion := "顺势推进"
+    else
+        ctx.motion := "震荡修正"
+    ctx.transition := (ctx.prevPhase != "" ? ctx.prevPhase + " → " : "") + ctx.phase + " · " + ctx.motion
+
+// 波段位置百分比（实时价格相对无未来波段端点，显式标注非基金溢价）
+float legLo = intSt.legLow
+float legHi = intSt.legHigh
+float legSpan = (not na(legHi) and not na(legLo)) ? (legHi - legLo) : na
+float legPct = (not na(legSpan) and legSpan > 0) ? math.max(0.0, math.min(100.0, (close - legLo) / legSpan * 100.0)) : na
+string legZoneName = na(legPct) ? "—" : (legPct >= 65 ? "高位区" : (legPct <= 35 ? "低位区" : "均衡区"))
+
+// ============================================================================
+// 八、主图绘图与动态末端更新（plot/alert 总数严格控制 <= 25 / 64）
+// ============================================================================
+plot(showEma ? ema20 : na, "EMA20", color = color.new(cEma, 15), linewidth = 2)
+plotshape(showChanExits and chanExitUp, "上穿下降通道", shape.arrowup, location.belowbar, color = cBrk, text = "出轨↑", textcolor = cBrk, size = size.tiny, display = display.pane)
+plotshape(showChanExits and chanExitDn, "下穿上升通道", shape.arrowdown, location.abovebar, color = cBrk, text = "出轨↓", textcolor = cBrk, size = size.tiny, display = display.pane)
+plotshape(drawTlBrkPlot and tlBreakDir == 1, "上破枢轴趋势线", shape.triangleup, location.belowbar, color = #4199CF, text = "TL↑", textcolor = #4199CF, size = size.tiny, display = display.pane)
+plotshape(drawTlBrkPlot and tlBreakDir == -1, "下破枢轴趋势线", shape.triangledown, location.abovebar, color = #DB8312, text = "TL↓", textcolor = #DB8312, size = size.tiny, display = display.pane)
+
+// 数据窗口导出（便于与仓库 indicators.py 交叉复算核对）
+plot(regUpper, "回归上轨", display = display.data_window)
+plot(regLower, "回归下轨", display = display.data_window)
+plot(regWindow, "回归窗口", display = display.data_window)
+plot(legPct, "波段位置%", display = display.data_window)
+plot(intDir != 0 ? intLevel : na, "主结构突破价", display = display.data_window)
+plot(bullMcBars, "多头微通道根数", display = display.data_window)
+plot(bearMcBars, "空头微通道根数", display = display.data_window)
+plot(ctx.overlap20, "已收盘20根重叠度", display = display.data_window)
+plot(ctx.dirEff20, "已收盘20根方向效率", display = display.data_window)
+
+bgcolor(showZoneBg and not na(legPct) ? (legPct >= 80 ? color.new(cBear, 94) : (legPct <= 20 ? color.new(cBull, 94) : na)) : na, title = "波段极值区背景")
+
+drawRail(float shift, bool isCenter) =>
+    var line rail = na
+    if barstate.islast and showChannel and not na(regMid + shift)
+        int x0 = clampX(bar_index - regWindow)
+        float y0 = regMid - regSlope * regWindow + shift
+        float y1 = regMid + shift
+        if na(rail)
+            rail := line.new(x0, y0, bar_index, y1, color = color.new(cMuted, isCenter ? 55 : 15), style = isCenter ? line.style_dotted : line.style_solid, width = 1)
+        else
+            line.set_xy1(rail, x0, y0)
+            line.set_xy2(rail, bar_index, y1)
+            rail := rail
+    rail
+
+railU = drawRail(regRad, false)
+railM = drawRail(0.0, true)
+railL = drawRail(-regRad, false)
+
+if barstate.islast
+    int rightTarget = bar_index + extBars
+    ZoneQuery zqVis = queryNearestZones(zones, close)
+    float maxDrawDist = nz(atr14, atrPrev) * maxZoneDistAtr
+    if array.size(zones) > 0
+        for i = 0 to array.size(zones) - 1
+            PriceZone z = array.get(zones, i)
+            bool kindOn = z.isBreaker ? drawOb : (z.kind == "FVG" ? drawFvg : (z.kind == "OGap" ? drawOpenGap : drawOb))
+            bool isKeyZone = isSameZone(z, zqVis.insideZone) or isSameZone(z, zqVis.nearestAbove) or isSameZone(z, zqVis.nearestBelow)
+            bool nearEnough = not filterFarZones or isKeyZone or na(maxDrawDist) or maxDrawDist <= 0 or zoneDistance(z, close) <= maxDrawDist
+            bool shouldShow = kindOn and not z.invalidated and nearEnough
+            if shouldShow
+                if na(z.rect)
+                    createZoneDraw(z, rightTarget)
+                else
+                    box.set_right(z.rect, rightTarget)
+                    if not na(z.midLine)
+                        line.set_x2(z.midLine, rightTarget)
+                    true
+            else
+                deleteZoneDraw(z)
+    if drawPivotTl and tlState.dnActive and not na(tlState.dnX1)
+        int dx1 = clampX(tlState.dnX1)
+        int dx2 = bar_index + 5
+        float dy1 = tlState.dnY1 + tlState.dnSlope * (dx1 - tlState.dnX1)
+        float dy2 = tlState.dnY1 + tlState.dnSlope * (dx2 - tlState.dnX1)
+        if na(tlState.dnLine)
+            tlState.dnLine := line.new(dx1, dy1, dx2, dy2, color = color.new(cBear, tlState.dnBroken ? 65 : 25), style = tlState.dnBroken ? line.style_dotted : line.style_dashed, width = 1)
+        else
+            line.set_xy1(tlState.dnLine, dx1, dy1)
+            line.set_xy2(tlState.dnLine, dx2, dy2)
+            line.set_color(tlState.dnLine, color.new(cBear, tlState.dnBroken ? 65 : 25))
+            line.set_style(tlState.dnLine, tlState.dnBroken ? line.style_dotted : line.style_dashed)
+            tlState.dnLine := tlState.dnLine
+    else if not na(tlState.dnLine)
+        line.delete(tlState.dnLine)
+        tlState.dnLine := na
+    if drawPivotTl and tlState.upActive and not na(tlState.upX1)
+        int ux1 = clampX(tlState.upX1)
+        int ux2 = bar_index + 5
+        float uy1 = tlState.upY1 + tlState.upSlope * (ux1 - tlState.upX1)
+        float uy2 = tlState.upY1 + tlState.upSlope * (ux2 - tlState.upX1)
+        if na(tlState.upLine)
+            tlState.upLine := line.new(ux1, uy1, ux2, uy2, color = color.new(cBull, tlState.upBroken ? 65 : 25), style = tlState.upBroken ? line.style_dotted : line.style_dashed, width = 1)
+        else
+            line.set_xy1(tlState.upLine, ux1, uy1)
+            line.set_xy2(tlState.upLine, ux2, uy2)
+            line.set_color(tlState.upLine, color.new(cBull, tlState.upBroken ? 65 : 25))
+            line.set_style(tlState.upLine, tlState.upBroken ? line.style_dotted : line.style_dashed)
+            tlState.upLine := tlState.upLine
+    else if not na(tlState.upLine)
+        line.delete(tlState.upLine)
+        tlState.upLine := na
+    // 按时间渐隐旧结构与历史事件标记（突出最新有效结构）
+    if fadeOldMarks
+        applyLineFade(intStructLns, intStructLnCols, fadeBars)
+        applyLineFade(majStructLns, majStructLnCols, fadeBars)
+        applyLabelFade(intStructLbs, intStructLbCols, intStructLbBg, fadeBars)
+        applyLabelFade(majStructLbs, majStructLbCols, majStructLbBg, fadeBars)
+        applyLabelFade(intSwingLbs, intSwingCols, intSwingBg, fadeBars)
+        applyLabelFade(eventLbs, eventLbCols, eventLbBg, fadeBars)
+
+// ============================================================================
+// 九、分层信息卡（极简 6 行 / 结构 10 行 / 学习完整明细 + 同向事件对照）
+// ============================================================================
+tblPos = cardPosStr == "右下" ? position.bottom_right : (cardPosStr == "左上" ? position.top_left : (cardPosStr == "左下" ? position.bottom_left : position.top_right))
+tblTxtSize = cardSizeStr == "极小" ? size.tiny : (cardSizeStr == "正常" ? size.normal : size.small)
+var table card = table.new(tblPos, 2, 25, bgcolor = color.new(#131722, 10), border_color = color.new(#363C4E, 30), border_width = 1, frame_color = color.new(#4C5265, 20), frame_width = 1)
+
+cardRow(int r, string k, string v, color vCol) =>
+    table.cell(card, 0, r, k, text_color = #B2B5BE, text_size = tblTxtSize, text_halign = text.align_left, bgcolor = color.new(#1B2030, 15))
+    table.cell(card, 1, r, v, text_color = vCol, text_size = tblTxtSize, text_halign = text.align_right, bgcolor = color.new(#131722, 12))
+
+if barstate.islast
+    table.clear(card, 0, 0, 1, 24)
+    if showCard
+        ZoneQuery zq = queryNearestZones(zones, close)
+        string dotBull = useEmoji ? "🟢 " : ""
+        string dotBear = useEmoji ? "🔴 " : ""
+        string dotNeut = useEmoji ? "⚪ " : ""
+        string biasShort = intSt.bias == 1 ? dotBull + "主多" : (intSt.bias == -1 ? dotBear + "主空" : dotNeut + "未定")
+        string majShort = majSt.bias == 1 ? "大多" : (majSt.bias == -1 ? "大空" : "未定")
+        color biasCol = intSt.bias == 1 ? cBull : (intSt.bias == -1 ? cBear : cMuted)
+        string lastBrkShort = intSt.lastBreakDir == 0 ? "暂无" : ((intSt.lastBreakDir == 1 ? "↑ " : "↓ ") + fmtPx(intSt.lastBreakPrice) + " (" + str.tostring(bar_index - intSt.lastBreakBar) + "根前) · " + structTrk.lastOutcome)
+        string insideTxt = na(zq.insideZone) ? ("区外 · 现价 " + fmtPx(close)) : ("区内: " + zoneLabel(zq.insideZone))
+        color insideCol = na(zq.insideZone) ? #D1D4DC : (zq.insideZone.dir == 1 ? cBull : cBear)
+        string aboveTxt = na(zq.nearestAbove) ? "暂无" : (zoneLabel(zq.nearestAbove) + " " + fmtDistPct(close, zq.nearestAbove.lower))
+        string belowTxt = na(zq.nearestBelow) ? "暂无" : (zoneLabel(zq.nearestBelow) + " " + fmtDistPct(close, zq.nearestBelow.upper))
+        string legShort = na(legPct) ? "—" : (str.tostring(legPct, "0") + "% " + legZoneName)
+        string liveFlag = barstate.isconfirmed ? "已收盘基准" : "已收盘基准 · 盘中未收"
+        string focusTxt = not na(zq.insideZone) ? (zq.insideZone.dir == -1 ? "关注供应区反应" : "关注需求区承接") : (structTrk.reclaimed ? "突破位已收复，观察双向延续" : (hState == 5 ? "H2失败，重估背景" : (lState == 5 ? "L2失败，重估背景" : (mtrStage == 2 ? "MTR有效测试带，待二推" : "观察边界突破与跟进"))))
+        string obsTxt = (mtrStage == 2 ? "MTR候选(" + (mtrDir == 1 ? "多" : "空") + ")" : (hState == 5 ? "H2失·重估" : (lState == 5 ? "L2失·重估" : (hState == 3 ? "待H2" : (lState == 3 ? "待L2" : (bullMcBars >= 4 ? "多微通道" + str.tostring(bullMcBars) : (bearMcBars >= 4 ? "空微通道" + str.tostring(bearMcBars) : "常规观察")))))))
+        if showMicroGap
+            obsTxt += " · 微缺口" + str.tostring(array.size(mgDir))
+
+        int r = 0
+        table.cell(card, 0, r, syminfo.ticker + " · " + timeframe.period + " · " + displayMode, text_color = color.white, text_size = tblTxtSize, text_halign = text.align_left, bgcolor = color.new(#26314A, 5))
+        table.cell(card, 1, r, liveFlag, text_color = barstate.isconfirmed ? #A8B6D1 : #E2C07D, text_size = size.tiny, text_halign = text.align_right, bgcolor = color.new(#26314A, 5))
+        r += 1
+        cardRow(r, "市场背景", isMinimal and enableHtf ? (ctx.transition + " | " + htfName + ":" + htfCtxTxt) : ctx.transition, #E2C07D)
+        r += 1
+        if not isMinimal and enableHtf
+            color htfCol = htfDir == 1 ? cBull : (htfDir == -1 ? cBear : cMuted)
+            cardRow(r, "高周期(" + htfName + ")", htfCtxTxt + " · 已收盘", htfCol)
+            r += 1
+        cardRow(r, "市场结构", biasShort + " / " + majShort + " · AI:" + aiDirTxt, biasCol)
+        r += 1
+        if isMinimal
+            cardRow(r, "最近突破", lastBrkShort, intSt.lastBreakDir == 1 ? cBull : (intSt.lastBreakDir == -1 ? cBear : cMuted))
+            r += 1
+            cardRow(r, "区域与阻力", na(zq.nearestAbove) ? insideTxt : (insideTxt + " · 上:" + fmtPx(zq.nearestAbove.lower)), insideCol)
+            r += 1
+            cardRow(r, "位置与观察", legShort + " · " + focusTxt, #D1D4DC)
+        if not isMinimal
+            cardRow(r, "多空变化", "买 " + bullLvl + "(" + bullTrd + ") · 卖 " + bearLvl + "(" + bearTrd + ")", #D1D4DC)
+            r += 1
+            cardRow(r, "最近突破", lastBrkShort, structTrk.failed or structTrk.reclaimed ? #DB8312 : (intSt.lastBreakDir == 1 ? cBull : (intSt.lastBreakDir == -1 ? cBear : cMuted)))
+            r += 1
+            cardRow(r, "当前区域", insideTxt, insideCol)
+            r += 1
+            cardRow(r, "上方阻力", aboveTxt, na(zq.nearestAbove) ? cMuted : cBear)
+            r += 1
+            cardRow(r, "下方支撑", belowTxt, na(zq.nearestBelow) ? cMuted : cBull)
+            r += 1
+            cardRow(r, "波段与观察", legShort + " · " + focusTxt, na(legPct) ? cMuted : (legPct >= 75 ? cBear : (legPct <= 25 ? cBull : #D1D4DC)))
+            r += 1
+            if isLearning
+                string slopeTxt = na(regSlope) ? "—" : (regSlope > 0 ? "上升回归" : (regSlope < 0 ? "下降回归" : "水平"))
+                string emaTxt = fmtPx(confEma20) + (not na(confClose) and not na(confEma20) and confClose > confEma20 ? " ↑" : " ↓") + (not na(confEma20) and not na(confEmaPrev) and confEma20 > confEmaPrev ? "(斜↑)" : "(斜↓)")
+                string chTrkTxt = chanTrk.lastEventDir == 0 ? "无" : ((chanTrk.lastEventDir == 1 ? "出轨↑ " : "出轨↓ ") + chanTrk.lastOutcome)
+                string tlTrkTxt = tlTrk.lastEventDir == 0 ? "无" : ((tlTrk.lastEventDir == 1 ? "TL↑ " : "TL↓ ") + tlTrk.lastOutcome)
+                cardRow(r, "EMA20 / 回归", emaTxt + " · " + slopeTxt + " · AI:" + aiStrTxt, not na(confClose) and not na(confEma20) and confClose >= confEma20 ? cBull : cBear)
+                r += 1
+                cardRow(r, "通道 / 趋势线", chTrkTxt + " | " + tlTrkTxt, cBrk)
+                r += 1
+                cardRow(r, "Brooks 线索", obsTxt + " · 重叠" + str.tostring(nz(ctx.overlap20, 0.0), "0.00") + " 效率" + str.tostring(nz(ctx.dirEff20, 0.0), "0.00"), #E2C07D)
+                r += 1
+                if drawStats
+                    StatBucket bBaseL = calcStatBucket(statDone, 6, 1)
+                    StatBucket bBaseS = calcStatBucket(statDone, 7, -1)
+                    StatBucket bBosL = calcStatBucket(statDone, 0, 1)
+                    StatBucket bBosS = calcStatBucket(statDone, 0, -1)
+                    StatBucket bChL = calcStatBucket(statDone, 1, 1)
+                    StatBucket bChS = calcStatBucket(statDone, 1, -1)
+                    StatBucket bFvgL = calcStatBucket(statDone, 2, 1)
+                    StatBucket bFvgS = calcStatBucket(statDone, 2, -1)
+                    StatBucket bObL = calcStatBucket(statDone, 3, 1)
+                    StatBucket bObS = calcStatBucket(statDone, 3, -1)
+                    StatBucket bSwL = calcStatBucket(statDone, 4, 1)
+                    StatBucket bSwS = calcStatBucket(statDone, 4, -1)
+                    StatBucket bHlL = calcStatBucket(statDone, 5, 1)
+                    StatBucket bHlS = calcStatBucket(statDone, 5, -1)
+                    table.cell(card, 0, r, "事件表现对照(±" + str.tostring(statTargetAtr, "0.0") + "ATR/" + str.tostring(statHorizon) + "根)", text_color = #A8B6D1, text_size = size.tiny, text_halign = text.align_left, bgcolor = color.new(#26314A, 10))
+                    table.cell(card, 1, r, "窗口" + str.tostring(statLookback) + " · 待决" + str.tostring(array.size(statPending)), text_color = #A8B6D1, text_size = size.tiny, text_halign = text.align_right, bgcolor = color.new(#26314A, 10))
+                    r += 1
+                    cardRow(r, "BOS 延续", fmtMatchEdgeCell(bBosL, bBosS, bBaseL, bBaseS, statMinSamples), #D1D4DC)
+                    r += 1
+                    cardRow(r, "CHoCH 反转", fmtMatchEdgeCell(bChL, bChS, bBaseL, bBaseS, statMinSamples), #D1D4DC)
+                    r += 1
+                    cardRow(r, "FVG 首测", fmtMatchEdgeCell(bFvgL, bFvgS, bBaseL, bBaseS, statMinSamples), #D1D4DC)
+                    r += 1
+                    cardRow(r, "OB 首测", fmtMatchEdgeCell(bObL, bObS, bBaseL, bBaseS, statMinSamples), #D1D4DC)
+                    r += 1
+                    cardRow(r, "Sweep 反转", fmtMatchEdgeCell(bSwL, bSwS, bBaseL, bBaseS, statMinSamples), #D1D4DC)
+                    r += 1
+                    cardRow(r, "H2 / L2 候选", fmtMatchEdgeCell(bHlL, bHlS, bBaseL, bBaseS, statMinSamples), #D1D4DC)
+                    r += 1
+                    cardRow(r, "同向非事件基线", "多" + str.tostring(bBaseL.wins + bBaseL.losses + bBaseL.timeouts) + " / 空" + str.tostring(bBaseS.wins + bBaseS.losses + bBaseS.timeouts), cMuted)
+
+// ============================================================================
+// 十、提醒（完整保留原 8 个 alertcondition + 统一动态 alert()）
+// ============================================================================
+alertcondition(intDir == 1, "主结构上破", "{{ticker}} {{interval}} 收盘上破已确认前高，收盘 {{close}}")
+alertcondition(intDir == -1, "主结构下破", "{{ticker}} {{interval}} 收盘下破已确认前低，收盘 {{close}}")
+alertcondition(stFT, "突破后跟进", "{{ticker}} {{interval}} 收盘延续结构突破")
+alertcondition(stRetest, "回测收回", "{{ticker}} {{interval}} 触及结构突破位并收回突破方向")
+alertcondition(stFail, "突破失败", "{{ticker}} {{interval}} 连续两次收回原结构内侧")
+alertcondition(chanExitUp, "上穿下降通道", "{{ticker}} {{interval}} 收盘越过下降通道上轨")
+alertcondition(chanExitDn, "下穿上升通道", "{{ticker}} {{interval}} 收盘跌破上升通道下轨")
+alertcondition(intSwH or intSwL, "扫高或扫低", "{{ticker}} {{interval}} 刺穿摆动点后收回")
+
+if barstate.isconfirmed
+    if majDir != 0
+        alert("[" + syminfo.ticker + " " + timeframe.period + "] 大结构(" + str.tostring(majSpan) + ") " + majKind + (majDir == 1 ? "↑ " : "↓ ") + fmtPx(majLevel), alert.freq_once_per_bar_close)
+    if tlBreakDir != 0
+        alert("[" + syminfo.ticker + " " + timeframe.period + "] 枢轴趋势线突破 " + (tlBreakDir == 1 ? "↑" : "↓") + " 收盘 " + fmtPx(close), alert.freq_once_per_bar_close)
+    if chFT or tlFT
+        alert("[" + syminfo.ticker + " " + timeframe.period + "] " + (chFT ? "通道出轨" : "趋势线突破") + " 出现跟进 (FT) 收盘 " + fmtPx(close), alert.freq_once_per_bar_close)
+    if chFail or tlFail
+        alert("[" + syminfo.ticker + " " + timeframe.period + "] " + (chFail ? "通道出轨" : "趋势线突破") + " 失效（连续2根收回）收盘 " + fmtPx(close), alert.freq_once_per_bar_close)
+    if mtrUpCand or mtrDnCand
+        alert("[" + syminfo.ticker + " " + timeframe.period + "] MTR " + (mtrUpCand ? "多头" : "空头") + "候选触发，收盘 " + fmtPx(close), alert.freq_once_per_bar_close)
+    if h2Sig or l2Sig
+        alert("[" + syminfo.ticker + " " + timeframe.period + "] " + (h2Sig ? "H2" : "L2") + " 候选信号，收盘 " + fmtPx(close), alert.freq_once_per_bar_close)
